@@ -39,3 +39,61 @@ $('test').addEventListener('submit',async e=>{
   } catch(err){log('FALHA: '+err.message);}
   finally {if(created&&path&&token){try{const cleanup=await request(path,'DELETE',token);log(cleanup.ok?'Limpeza de teste executada.':'Limpeza não confirmada; revisar no console.');}catch{log('Limpeza não confirmada; revisar no console.');}}token=null;$('password').value='';$('run').disabled=false;}
 });
+
+const cross=$('cross');
+if(cross) cross.addEventListener('submit',async e=>{
+  e.preventDefault(); $('crossrun').disabled=true; $('run').disabled=true; $('crossresult').textContent='';
+  const log=s=>{$('crossresult').textContent+=s+'\n';};
+  const records=[];
+  let secrets=[$('pass1').value,$('pass2').value];$('pass1').value='';$('pass2').value='';
+  try {
+    for(let i=0;i<2;i++){
+      const email='teste0'+(i+1)+'@example.com';
+      const a=await request(auth,'POST',null,{email,password:secrets[i],returnSecureToken:true});
+      check(a.ok,'Login da conta 0'+(i+1)+' falhou (HTTP '+a.status+').');
+      const s=await a.json();
+      check(typeof s.idToken==='string' && typeof s.localId==='string','Sessão inválida.');
+      const collection=root+'/homologacao/'+encodeURIComponent(s.localId)+'/diagnosticos';
+      const id=crypto.randomUUID();
+      records.push({token:s.idToken,uid:s.localId,collection,id,path:collection+'/'+id,created:false});
+      log('OK: login conta 0'+(i+1));
+    }
+    secrets=[];
+    check(records[0].uid!==records[1].uid,'Contas devem possuir UIDs distintos.');
+    for(const [i,r] of records.entries()){
+      const c=await request(r.collection+'?documentId='+r.id,'POST',r.token,fields('created'));
+      check(c.ok,'Criação da conta '+(i+1)+' falhou (HTTP '+c.status+').');r.created=true;
+      const own=await request(r.path,'GET',r.token);
+      check(own.ok&&(await own.json()).fields?.state?.stringValue==='created','Documento próprio não confirmado.');
+      log('OK: documento existente da conta 0'+(i+1));
+    }
+    let failures=0;
+    for(const [i,actor] of records.entries()){
+      const target=records[1-i];
+      for(const [method,label,body] of [['GET','leitura',undefined],['PATCH','alteração',fields('updated')],['DELETE','exclusão',undefined]]){
+        const url=method==='PATCH'?target.path+'?currentDocument.exists=true':target.path;
+        const response=await request(url,method,actor.token,body);
+        if(response.status===403){log('OK: conta 0'+(i+1)+' — '+label+' cruzada bloqueada.');}
+        else{failures++;log('FALHA: conta 0'+(i+1)+' — '+label+' cruzada (HTTP '+response.status+').');break;}
+      }
+      if(failures)break;
+      const own=await request(target.path,'GET',target.token);
+      check(own.ok&&(await own.json()).fields?.state?.stringValue==='created','Integridade do documento não confirmada.');
+      log('OK: documento original preservado.');
+    }
+    check(failures===0,'Isolamento cruzado não aprovado.');
+    log('APROVADO: 6 tentativas cruzadas bloqueadas.');
+  }catch(err){log('FALHA: '+err.message);}
+  finally{
+    secrets=[];
+    for(const r of records){
+      if(!r.created)continue;
+      try{
+        const del=await request(r.path,'DELETE',r.token);
+        const absent=await request(r.path,'GET',r.token);
+        log(del.ok&&absent.status===404?'OK: limpeza de documento fictício verificada.':'ATENÇÃO: limpeza não confirmada.');
+      }catch{log('ATENÇÃO: limpeza não confirmada.');}
+    }
+    records.length=0;$('crossrun').disabled=false;$('run').disabled=false;
+  }
+});

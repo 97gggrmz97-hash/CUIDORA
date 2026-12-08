@@ -72,6 +72,11 @@
     {
       "path": "/api/backup-check",
       "schedule": "0 6 1,15 * *"
+    },
+    {
+      "path": "/api/firebase-backup",
+      "schedule": "0 6 1,15 * *"
     }
-  ]
+  ],
+  "buildCommand": "npm test"
 }

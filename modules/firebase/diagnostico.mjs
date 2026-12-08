@@ -10,7 +10,7 @@ async function request(url,method='GET',token,body) {
 function check(condition,message){if(!condition)throw new Error(message);}
 const fields = state=>({fields:{kind:{stringValue:'synthetic'},state:{stringValue:state}}});
 $('test').addEventListener('submit',async e=>{
-  e.preventDefault(); $('run').disabled=true; $('result').textContent='';
+  e.preventDefault(); $('run').disabled=true; if($('crossrun')) $('crossrun').disabled=true; $('result').textContent='';
   const log=s=>{$('result').textContent+=s+'\n';};
   let token,path,created=false;
   try {
@@ -37,13 +37,13 @@ $('test').addEventListener('submit',async e=>{
     const absent=await request(path,'GET',token);check(absent.status===404,'Exclusão não confirmada: HTTP '+absent.status);created=false;log('OK: exclusão verificada.');
     log('Diagnóstico inicial concluído. Ainda exige teste cruzado com duas contas e revisão clínica/segurança.');
   } catch(err){log('FALHA: '+err.message);}
-  finally {if(created&&path&&token){try{const cleanup=await request(path,'DELETE',token);log(cleanup.ok?'Limpeza de teste executada.':'Limpeza não confirmada; revisar no console.');}catch{log('Limpeza não confirmada; revisar no console.');}}token=null;$('password').value='';$('run').disabled=false;}
+  finally {if(created&&path&&token){try{const cleanup=await request(path,'DELETE',token);log(cleanup.ok?'Limpeza de teste executada.':'Limpeza não confirmada; revisar no console.');}catch{log('Limpeza não confirmada; revisar no console.');}}token=null;$('password').value='';$('run').disabled=false;if($('crossrun')) $('crossrun').disabled=false;}
 });
 
 const cross=$('cross');
 if(cross) cross.addEventListener('submit',async e=>{
   e.preventDefault(); $('crossrun').disabled=true; $('run').disabled=true; $('crossresult').textContent='';
-  const log=s=>{$('crossresult').textContent+=s+'\n';};
+  const log=s=>{const p=document.createElement('p');p.textContent=s;$('crossresult').append(p);};
   const records=[];
   let secrets=[$('pass1').value,$('pass2').value];$('pass1').value='';$('pass2').value='';
   try {

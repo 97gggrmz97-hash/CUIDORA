@@ -78,5 +78,5 @@
       "schedule": "0 6 1,15 * *"
     }
   ],
-  "buildCommand": "npm test"
+  "installCommand": "npm install && npm test"
 }

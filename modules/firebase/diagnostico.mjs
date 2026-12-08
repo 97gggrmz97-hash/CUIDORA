@@ -97,3 +97,5 @@ if(cross) cross.addEventListener('submit',async e=>{
     records.length=0;$('crossrun').disabled=false;$('run').disabled=false;
   }
 });
+
+export {root,auth,request,fields};

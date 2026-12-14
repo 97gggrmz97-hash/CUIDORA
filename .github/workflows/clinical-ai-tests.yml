@@ -1,0 +1,28 @@
+name: Clinical AI tests
+on:
+  push:
+    paths:
+      - 'modules/ai/**'
+      - 'api/clinical-ai.js'
+      - 'package.json'
+      - '.github/workflows/clinical-ai-tests.yml'
+  pull_request:
+    paths:
+      - 'modules/ai/**'
+      - 'api/clinical-ai.js'
+      - 'package.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node --test modules/ai/*.test.mjs
+      - run: node --check profissional.mjs

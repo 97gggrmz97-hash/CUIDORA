@@ -1,0 +1,58 @@
+const apiKey='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug'; // Public Firebase Web configuration, never a server secret.
+const $=id=>document.getElementById(id);
+let idToken=null;let selectedId=null;
+function message(s){$('status').textContent=s;}
+function element(tag,text,cls){const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;}
+async function api(action,data={}){
+ if(!idToken)throw Error('Sessão encerrada');
+ const response=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},body:JSON.stringify({action,...data}),cache:'no-store',credentials:'omit'});
+ const payload=await response.json().catch(()=>({error:'Resposta inválida'}));
+ if(!response.ok)throw Error(payload.error||'Falha de comunicação ('+response.status+')');
+ return payload.result;
+}
+async function withFeedback(task){try{message('Processando…');await task();message('Operação concluída.')}catch(e){message('Não foi possível concluir: '+e.message)}}
+async function patients(){
+ const all=await api('patients');const select=$('patients');select.replaceChildren();
+ for(const p of all){const opt=element('option',p.displayName);opt.value=p.id;select.append(opt)}
+ selectedId=all.some(p=>p.id===selectedId)?selectedId:all[0]?.id??null;select.value=selectedId??'';
+ await details();
+}
+async function details(){
+ $('records').replaceChildren();$('drafts').replaceChildren();
+ if(!selectedId)return;
+ const [records,drafts]=await Promise.all([api('records',{patientId:selectedId}),api('drafts',{patientId:selectedId})]);
+ for(const r of records){const li=element('li',r.text||r.summary||'(sem conteúdo)');li.prepend(element('div',r.origin==='ai_approved'?'Plano aprovado por profissional':'Evolução registrada','muted'));$('records').append(li)}
+ for(const draft of drafts)renderDraft(draft);
+}
+function renderDraft(d){
+ const root=element('article',null,'draft');
+ root.append(element('div',d.kind+' • '+d.status,'tag'));
+ const summary=element('textarea');summary.value=d.summary||'';summary.rows=4;summary.disabled=d.status!=='pending_review';summary.setAttribute('aria-label','Resumo da proposta');
+ const suggestions=element('textarea');suggestions.value=(d.suggestions||[]).join('\n');suggestions.rows=4;suggestions.disabled=d.status!=='pending_review';suggestions.setAttribute('aria-label','Sugestões, uma por linha');
+ const limitations=element('textarea');limitations.value=(d.limitations||[]).join('\n');limitations.rows=2;limitations.disabled=d.status!=='pending_review';limitations.setAttribute('aria-label','Limitações, uma por linha');
+ root.append(element('p','Resumo (edite antes de aprovar)','muted'),summary,element('p','Sugestões (uma por linha)','muted'),suggestions,element('p','Limitações','muted'),limitations,element('p','Registros utilizados: '+(d.sourceIds||[]).join(', '),'muted'));
+ if(d.status==='pending_review'){
+  const bar=element('div',null,'row');
+  const approve=element('button','Aprovar e registrar');const discard=element('button','Descartar','secondary');
+  const send=async decision=>withFeedback(async()=>{
+   const edited=decision==='approve'?{summary:summary.value,suggestions:suggestions.value.split('\n').map(s=>s.trim()).filter(Boolean),limitations:limitations.value.split('\n').map(s=>s.trim()).filter(Boolean)}:undefined;
+   await api('review',{patientId:selectedId,draftId:d.id,version:d.version,decision,edited});await details();
+  });
+  approve.addEventListener('click',()=>send('approve'));discard.addEventListener('click',()=>send('discard'));bar.append(approve,discard);root.append(bar);
+ }
+ $('drafts').append(root);
+}
+$('login').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{
+ const password=$('password').value;$('password').value='';
+ const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value,password,returnSecureToken:true}),cache:'no-store'});
+ if(!response.ok)throw Error('Credenciais não autorizadas');
+ const session=await response.json();idToken=session.idToken;
+ await patients();$('login-panel').hidden=true;$('workspace').hidden=false;
+})});
+$('logout').addEventListener('click',()=>{idToken=null;selectedId=null;$('workspace').hidden=true;$('login-panel').hidden=false;$('records').replaceChildren();$('drafts').replaceChildren();message('Sessão local encerrada.');});
+$('patients').addEventListener('change',()=>{selectedId=$('patients').value;void withFeedback(details)});
+$('refresh').addEventListener('click',()=>void withFeedback(patients));
+$('create-patient').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{await api('patient_create',{displayName:$('new-patient').value});$('new-patient').value='';await patients()})});
+$('configure').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');const uids=$('uids').value.split(',').map(s=>s.trim()).filter(Boolean);await api('patient_configure',{patientId:selectedId,professionalUids:uids,aiEnabled:$('enable-ai').checked,authorizationReference:$('authorization-ref').value});await details()})});
+$('add-record').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('record_add',{patientId:selectedId,text:$('record-text').value,aiSummary:$('record-summary').value});$('record-text').value='';$('record-summary').value='';await details()})});
+$('generate').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('generate',{patientId:selectedId,kind:$('kind').value});await details()})});

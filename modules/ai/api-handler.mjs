@@ -1,0 +1,37 @@
+const ACTIONS=new Set(['patients','patient_create','patient_configure','records','record_add','drafts','generate','review']);
+function send(res,status,data){res.status(status).json(data);}
+function safeError(e){
+ if(e?.message==='Unauthorized')return [401,'Acesso não autorizado'];
+ if(e?.message==='Forbidden')return [403,'Acesso negado'];
+ if(/Invalid|Missing|empty|too large|Draft unavailable|Context mismatch/.test(e?.message||''))return [422,'Dados inválidos ou desatualizados'];
+ if(e?.message==='Clinical AI not configured'||e?.message==='Clinical Firebase identity mismatch')return [503,'Serviço clínico indisponível'];
+ return [503,'Operação indisponível'];
+}
+export function createClinicalApi({loadService}){
+ return async function handler(req,res){
+  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
+  if(req.method!=='POST')return send(res,405,{error:'Método não permitido'});
+  if(!req.headers['content-type']?.toLowerCase().startsWith('application/json'))return send(res,415,{error:'JSON necessário'});
+  if(Number(req.headers['content-length']||0)>70000)return send(res,413,{error:'Solicitação muito grande'});
+  const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization||'')?.[1];
+  if(!token)return send(res,401,{error:'Acesso não autorizado'});
+  try{
+   const body=typeof req.body==='string'?JSON.parse(req.body):req.body;
+   if(!body||Array.isArray(body)||typeof body!=='object'||JSON.stringify(body).length>70000||!ACTIONS.has(body.action))throw Error('Invalid request');
+   const {store,generate,review}=await loadService();
+   const actor=await store.authenticate(token);
+   let result;
+   switch(body.action){
+    case 'patients':result=await store.listPatients(actor);break;
+    case 'patient_create':result=await store.createPatient(actor,{displayName:body.displayName});break;
+    case 'patient_configure':result=await store.configurePatient(actor,body.patientId,{professionalUids:body.professionalUids,aiEnabled:body.aiEnabled,authorizationReference:body.authorizationReference});break;
+    case 'records':result=await store.listRecords(actor,body.patientId);break;
+    case 'record_add':result=await store.addRecord(actor,body.patientId,body.text,body.aiSummary);break;
+    case 'drafts':result=await store.listDrafts(actor,body.patientId);break;
+    case 'generate':result=await generate({actor,patientId:body.patientId,kind:body.kind});break;
+    case 'review':result=await review({actor,patientId:body.patientId,draftId:body.draftId,version:body.version,decision:body.decision,edited:body.edited});break;
+   }
+   return send(res,200,{result});
+  } catch(e){const [status,error]=safeError(e);return send(res,status,{error});}
+ };
+}

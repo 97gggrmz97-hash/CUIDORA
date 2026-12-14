@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>CUIDORA • Área profissional em homologação</title>
+<link rel="stylesheet" href="/profissional.css"><script type="module" src="/profissional.mjs"></script>
+</head>
+<body>
+<header><strong>CUIDORA</strong><span>Área profissional • Homologação com dados fictícios</span></header>
+<main>
+<section id="login-panel" class="panel">
+<h1>Entrar na área profissional</h1><p>Utilize somente a conta de teste autorizada. Dados reais de pacientes estão proibidos nesta homologação.</p>
+<form id="login"><label>E-mail<input id="email" type="email" autocomplete="username" required></label><label>Senha<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">Entrar</button></form>
+</section>
+<section id="workspace" hidden>
+<div class="row"><h1>Prontuário e IA clínica</h1><button type="button" id="logout" class="secondary">Sair</button></div>
+<div class="cols">
+<section class="panel"><h2>Pacientes</h2><div class="row"><select id="patients" aria-label="Selecionar paciente"></select><button id="refresh" class="secondary">Atualizar</button></div>
+<details><summary>Cadastrar paciente fictício (administrador)</summary><form id="create-patient"><label>Nome fictício<input id="new-patient" maxlength="120" required></label><button>Cadastrar</button></form></details>
+<details><summary>Permissões do paciente (administrador)</summary><form id="configure"><label>UIDs dos profissionais autorizados, separados por vírgula<input id="uids" placeholder="UID Firebase do profissional"></label><label><input id="enable-ai" type="checkbox"> Permitir IA para este paciente após autorização documentada</label><label>Identificador da autorização documentada<input id="authorization-ref" maxlength="160" placeholder="Referência interna fictícia"></label><button>Salvar permissões</button></form></details>
+</section>
+<section class="panel"><h2>Histórico clínico</h2><ul id="records" class="record-list"></ul>
+<details><summary>Registrar evolução fictícia</summary><form id="add-record"><label>Registro clínico original<textarea id="record-text" required rows="4" maxlength="8000"></textarea></label><label>Resumo revisado, mínimo e sem dados identificadores para Claude<textarea id="record-summary" rows="3" maxlength="4000"></textarea></label><button>Registrar evolução</button></form></details></section>
+</div>
+<section class="panel"><h2>Assistente Claude</h2><p>Rascunhos nunca se tornam parte do prontuário antes da aprovação de um profissional autorizado.</p>
+<form id="generate" class="row"><select id="kind" aria-label="Tipo de plano"><option value="therapy">Plano terapêutico</option><option value="next_session">Próxima sessão</option><option value="home">Atividades domiciliares</option><option value="progress">Análise da evolução</option></select><button type="submit">Gerar rascunho</button></form>
+<h3>Rascunhos e revisão</h3><div id="drafts"></div></section>
+</section>
+<p id="status" role="status" aria-live="polite"></p>
+</main>
+<footer>Uso demonstrativo restrito a dados fictícios. A decisão clínica pertence exclusivamente ao profissional.</footer>
+</body></html>

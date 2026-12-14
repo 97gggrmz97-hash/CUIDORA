@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createClinicalService} from './clinical-service.mjs';
+import {createClinicalApi} from './api-handler.mjs';
+import {claudeAdapter} from './clinical-engine.mjs';
+
+function memory(){
+ const map=new Map();let serial=0;
+ const makeDoc=(path)=>({
+  id:path.split('/').at(-1),path,
+  async get(){return snap(path)},
+  async create(value){if(map.has(path))throw Error('Exists');map.set(path,structuredClone(value))},
+  async update(patch){if(!map.has(path))throw Error('Not found');map.set(path,{...map.get(path),...structuredClone(patch)})},
+  collection(name){return makeCollection(path+'/'+name)}
+ });
+ const snap=(path)=>({id:path.split('/').at(-1),exists:map.has(path),data:()=>structuredClone(map.get(path))});
+ const makeCollection=(path)=>({
+  doc(id){return makeDoc(path+'/'+(id||`new_${++serial}`))},
+  async add(val){const ref=this.doc();await ref.create(val);return ref},
+  orderBy(){return this},limit(n){return {...this,async get(){return {docs:[...map.keys()].filter(k=>k.startsWith(path+'/')&&k.slice(path.length+1).indexOf('/')===-1).map(snap).slice(0,n)}}}},
+  async get(){return {docs:[...map.keys()].filter(k=>k.startsWith(path+'/')&&k.slice(path.length+1).indexOf('/')===-1).map(snap)}}
+ });
+ return {
+  map,doc:makeDoc,collection:makeCollection,
+  async runTransaction(fn){
+   const writes=[];
+   const tx={get:async ref=>snap(ref.path),create:(ref,doc)=>writes.push(()=>{if(map.has(ref.path))throw Error('Exists');map.set(ref.path,structuredClone(doc))}),update:(ref,doc)=>writes.push(()=>{if(!map.has(ref.path))throw Error('Not found');map.set(ref.path,{...map.get(ref.path),...structuredClone(doc)})}),set:(ref,doc)=>writes.push(()=>map.set(ref.path,{...map.get(ref.path),...structuredClone(doc)}))};
+   const value=await fn(tx);writes.forEach(f=>f());return value;
+  }
+ };
+}
+function setup(){
+ const db=memory();
+ const actors={alice:{uid:'alice',tenantId:'tenant_a',role:'professional'},bob:{uid:'bob',tenantId:'tenant_b',role:'professional'},admin:{uid:'admin',tenantId:'tenant_a',role:'clinic_admin'}};
+ for(const a of Object.values(actors))db.map.set(`tenants/${a.tenantId}/staff/${a.uid}`,{active:true,role:a.role});
+ db.map.set('tenants/tenant_a/patients/p1',{displayName:'Paciente fictício',professionalUids:['alice'],aiEnabled:true,active:true});
+ db.map.set('tenants/tenant_b/patients/p1',{displayName:'Outro paciente fictício',professionalUids:['bob'],aiEnabled:true,active:true});
+ db.map.set('tenants/tenant_a/patients/p2',{displayName:'Paciente sem permissão',professionalUids:[],aiEnabled:false,active:true});
+ let claudeCalls=0;let input;
+ const auth={async verifyIdToken(token,checkRevoked){assert.equal(checkRevoked,true);const actor=actors[token.replace('testing-token-','')];if(!actor)throw Error('Unauthorized');return {uid:actor.uid,cuidora_tenant_id:actor.tenantId,cuidora_role:actor.role}}};
+ const complete=async call=>{claudeCalls++;input=call.input;return {summary:'Rascunho fictício',suggestions:['Brincadeira segura'],limitations:['Necessita validação'],sourceIds:['new_1']}};
+ const service=createClinicalService({auth,db,complete,now:()=>new Date('2026-12-14T12:00:00Z')});
+ return {db,service,actors,get calls(){return claudeCalls},get input(){return input}};
+}
+test('isolates patient access and restricts unverified AI use',async()=>{
+ const {service,actors}=setup();
+ await assert.rejects(service.store.authorize(actors.alice,'p2','clinical_ai'));
+ await assert.rejects(service.store.authorize(actors.alice,'p1-other','clinical_ai'));
+ await assert.rejects(service.store.authorize(actors.bob,'p2','clinical_record'));
+});
+test('record uses only separately curated summary for Claude',async()=>{
+ const ctx=setup();
+ const record=await ctx.service.store.addRecord(ctx.actors.alice,'p1','Nota restrita identificável: paciente fictício do profissional','Resumo não identificável de fala e linguagem');
+ assert.equal(record.status,'finalized');
+ const c=await ctx.service.store.loadContext({tenantId:'tenant_a',patientId:'p1',actorId:'alice',role:'professional'});
+ assert.equal(c.records.length,1);
+ assert.equal(c.records[0].text,'Resumo não identificável de fala e linguagem');
+ assert.ok(!JSON.stringify(c).includes('Nota restrita'));
+});
+test('Claude draft remains pending then approval creates immutable clinical record and audit',async()=>{
+ const ctx=setup();
+ await ctx.service.store.addRecord(ctx.actors.alice,'p1','Anotação interna','Resumo fictício');
+ const draft=await ctx.service.generate({actor:ctx.actors.alice,patientId:'p1',kind:'therapy'});
+ assert.equal(draft.status,'pending_review');
+ assert.equal(ctx.calls,1);
+ assert.ok(!ctx.input.includes('Anotação interna'));
+ const result=await ctx.service.review({actor:ctx.actors.alice,patientId:'p1',draftId:draft.id,version:0,decision:'approve',edited:{summary:'Plano revisado',suggestions:['Jogo adaptado'],limitations:['Monitorar']}});
+ assert.equal(result.status,'approved');
+ const records=await ctx.service.store.listRecords(ctx.actors.alice,'p1');
+ assert.equal(records.length,2);
+ assert.ok(records.some(r=>r.origin==='ai_approved'&&r.authorId==='alice'&&r.summary==='Plano revisado'));
+ await assert.rejects(ctx.service.review({actor:ctx.actors.alice,patientId:'p1',draftId:draft.id,version:0,decision:'approve'}));
+ assert.ok([...ctx.db.map.keys()].some(k=>k.includes('/audit/')));
+});
+test('discard does not create clinical record',async()=>{
+ const ctx=setup();
+ await ctx.service.store.addRecord(ctx.actors.alice,'p1','Nota','Resumo fictício');
+ const draft=await ctx.service.generate({actor:ctx.actors.alice,patientId:'p1',kind:'home'});
+ const result=await ctx.service.review({actor:ctx.actors.alice,patientId:'p1',draftId:draft.id,version:0,decision:'discard'});
+ assert.equal(result.status,'discarded');
+ assert.equal((await ctx.service.store.listRecords(ctx.actors.alice,'p1')).length,1);
+});
+test('all 4 AI functions available',async()=>{
+ for (const kind of ['therapy','next_session','home','progress']){
+  const ctx=setup();await ctx.service.store.addRecord(ctx.actors.alice,'p1','Nota','Resumo fictício');
+  const draft=await ctx.service.generate({actor:ctx.actors.alice,patientId:'p1',kind});
+  assert.equal(draft.kind,kind);
+ }
+});
+test('unauthenticated or forbidden requests blocked at API boundary',async()=>{
+ const ctx=setup();const handler=createClinicalApi({loadService:async()=>ctx.service});
+ const req={method:'POST',headers:{'content-type':'application/json'},body:{action:'patients'}};
+ const mkres=()=>({headers:{},setHeader(k,v){this.headers[k]=v},status(n){this.code=n;return this},json(v){this.body=v}});
+ const no=mkres();await handler(req,no);assert.equal(no.code,401);
+ const forbidden=mkres();await handler({...req,headers:{...req.headers,authorization:'Bearer testing-token-bob'},body:{action:'records',patientId:'p2'}},forbidden);assert.equal(forbidden.code,403);
+ const yes=mkres();await handler({...req,headers:{...req.headers,authorization:'Bearer testing-token-alice'}},yes);assert.equal(yes.code,200);
+});
+test('Claude adapter sends server-side key and parses structured output',async()=>{
+ let seen;const adapter=claudeAdapter({apiKey:'secret-in-test',model:'test-model',fetchImpl:async(url,opts)=>{seen={url,opts};return{ok:true,json:async()=>({content:[{type:'text',text:JSON.stringify({summary:'Teste',suggestions:[],limitations:[],sourceIds:[]})}]})}}});
+ const result=await adapter({system:'system',input:'input'});
+ assert.equal(result.summary,'Teste');assert.equal(seen.url,'https://api.anthropic.com/v1/messages');assert.equal(seen.opts.headers['x-api-key'],'secret-in-test');
+});
+test('patient AI must be explicitly enabled with authorization reference',async()=>{
+ const ctx=setup();
+ await assert.rejects(ctx.service.store.authorize(ctx.actors.admin,'p2','clinical_ai'));
+ await assert.rejects(ctx.service.store.configurePatient(ctx.actors.alice,'p1',{aiEnabled:true,authorizationReference:'ref1'}));
+ await ctx.service.store.configurePatient(ctx.actors.admin,'p2',{aiEnabled:true,authorizationReference:'autorizacao-ficticia'});
+ const scope=await ctx.service.store.authorize(ctx.actors.admin,'p2','clinical_ai');assert.equal(scope.patientId,'p2');
+});

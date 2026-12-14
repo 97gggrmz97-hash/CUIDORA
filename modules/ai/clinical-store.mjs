@@ -1,0 +1,162 @@
+// Clinical operations are server-only. No browser can directly read clinical Firestore paths.
+// In production the caller supplies firebase-admin Auth and Firestore clients.
+const ID = /^[a-zA-Z0-9_-]{1,100}$/;
+const ROLES = new Set(['professional', 'clinic_admin']);
+const KINDS = new Set(['therapy', 'next_session', 'home', 'progress']);
+const MAX_BODY = 60000;
+function validId(v) { return typeof v === 'string' && ID.test(v); }
+function patientPath(tenantId, patientId) {
+  if (!validId(tenantId) || !validId(patientId)) throw new Error('Invalid identifiers');
+  return `tenants/${tenantId}/patients/${patientId}`;
+}
+function redactIdentifiers(value) {
+  return value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'[email omitido]')
+    .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g,'[documento omitido]')
+    .replace(/(?:\+?55\s*)?\(?\d{2}\)?[\s-]*9?\d{4}[\s-]*\d{4}\b/g,'[telefone omitido]');
+}
+function sanitizeText(text, max = 8000) {
+  if (typeof text !== 'string' || !text.trim() || text.length > max) throw new Error('Invalid text');
+  return text.trim();
+}
+function clinicianAllowed(staff, patient, uid) {
+  return staff.role === 'clinic_admin' || (staff.role === 'professional' && Array.isArray(patient.professionalUids) && patient.professionalUids.includes(uid));
+}
+export function createClinicalStore({ auth, db, now = () => new Date(), uuid = () => crypto.randomUUID() }) {
+  if (typeof auth?.verifyIdToken !== 'function' || typeof db?.doc !== 'function' || typeof db?.runTransaction !== 'function') throw new Error('Trusted Firestore adapter missing');
+  const patientsCollection = (tenant) => db.collection(`tenants/${tenant}/patients`);
+  const patientRef = (scope) => db.doc(patientPath(scope.tenantId, scope.patientId));
+  async function authenticate(token) {
+    if (typeof token !== 'string' || token.length < 15 || token.length > 5000) throw new Error('Unauthorized');
+    const claims = await auth.verifyIdToken(token, true);
+    const uid = claims.uid; const tenantId = claims.cuidora_tenant_id;
+    if (!validId(uid) || !validId(tenantId) || claims.cuidora_role !== 'professional' && claims.cuidora_role !== 'clinic_admin') throw new Error('Forbidden');
+    const staffDoc = await db.doc(`tenants/${tenantId}/staff/${uid}`).get();
+    const staff = staffDoc.exists ? staffDoc.data() : null;
+    if (!staff || staff.active !== true || !ROLES.has(staff.role) || staff.role !== claims.cuidora_role) throw new Error('Forbidden');
+    return { uid, tenantId, role: staff.role };
+  }
+  async function authorize(actor, patientId, permission) {
+    if (!actor || !validId(actor.uid) || !validId(actor.tenantId) || !validId(patientId)) throw new Error('Forbidden');
+    if (!['clinical_ai', 'clinical_ai_review', 'clinical_record'].includes(permission)) throw new Error('Forbidden');
+    const staffRef = db.doc(`tenants/${actor.tenantId}/staff/${actor.uid}`);
+    const [memberDoc, pDoc] = await Promise.all([staffRef.get(), db.doc(patientPath(actor.tenantId, patientId)).get()]);
+    const staff = memberDoc.exists ? memberDoc.data() : null;
+    const patient = pDoc.exists ? pDoc.data() : null;
+    if (!staff || staff.active !== true || staff.role !== actor.role || !patient || patient.active === false || !clinicianAllowed(staff, patient, actor.uid)) throw new Error('Forbidden');
+    if ((permission === 'clinical_ai' || permission === 'clinical_ai_review') && patient.aiEnabled !== true) throw new Error('Forbidden');
+    return { tenantId: actor.tenantId, patientId, actorId: actor.uid, role: actor.role };
+  }
+  async function listPatients(actor) {
+    if (!actor?.tenantId || !validId(actor.uid)) throw new Error('Forbidden');
+    const docs = await patientsCollection(actor.tenantId).limit(100).get();
+    return docs.docs.filter(doc => {
+      const p = doc.data();return p.active !== false && (actor.role === 'clinic_admin' || Array.isArray(p.professionalUids) && p.professionalUids.includes(actor.uid));
+    }).map(doc => ({ id:doc.id, displayName:doc.data().displayName || 'Paciente', active:doc.data().active !== false }));
+  }
+  async function createPatient(actor, {displayName}) {
+    if (actor.role !== 'clinic_admin') throw new Error('Forbidden');
+    const name = sanitizeText(displayName, 120);
+    const ref = patientsCollection(actor.tenantId).doc();
+    await ref.create({ displayName:name, professionalUids:[], aiEnabled:false, active:true, createdBy:actor.uid, createdAt:now().toISOString() });
+    await audit({tenantId:actor.tenantId,patientId:ref.id,actorId:actor.uid},{action:'patient_created'});
+    return { id:ref.id, displayName:name };
+  }
+  async function configurePatient(actor, patientId, {professionalUids,aiEnabled,authorizationReference}={}) {
+    if (actor.role !== 'clinic_admin') throw new Error('Forbidden');
+    const scope=await authorize(actor,patientId,'clinical_record');
+    const changes={};
+    if(professionalUids!==undefined){
+      if(!Array.isArray(professionalUids)||professionalUids.length>30||professionalUids.some(id=>!validId(id)))throw Error('Invalid professionals');
+      const unique=[...new Set(professionalUids)];
+      for(const uid of unique){const staff=await db.doc(`tenants/${actor.tenantId}/staff/${uid}`).get();if(!staff.exists||staff.data().active!==true||staff.data().role!=='professional')throw Error('Invalid professionals');}
+      changes.professionalUids=unique;
+    }
+    if(aiEnabled!==undefined){
+      if(typeof aiEnabled!=='boolean')throw Error('Invalid AI permission');
+      if(aiEnabled){changes.aiAuthorizationReference=sanitizeText(authorizationReference,160);changes.aiAuthorizedAt=now().toISOString();}else{changes.aiAuthorizationReference=null;changes.aiAuthorizedAt=null;}
+      changes.aiEnabled=aiEnabled;
+    }
+    if(!Object.keys(changes).length)throw Error('Invalid request');
+    await patientRef(scope).update(changes);
+    await audit(scope,{action:'patient_access_configured',fields:Object.keys(changes)});
+    return {configured:true};
+  }
+  async function addRecord(actor, patientId, text, aiSummary) {
+    const scope = await authorize(actor, patientId, 'clinical_record');
+    const body = sanitizeText(text, 8000);
+    // Explicit professional-curated summary, not the raw clinical note, goes to Claude.
+    const minimum = aiSummary == null || aiSummary === '' ? null : sanitizeText(aiSummary, 4000);
+    const record = patientRef(scope).collection('records').doc();
+    await record.create({text:body,aiSummary:minimum,status:'finalized',origin:'manual',authorId:actor.uid,createdAt:now().toISOString()});
+    await db.collection(`tenants/${scope.tenantId}/audit`).add({actorId:actor.uid,patientId,action:'record_created',recordId:record.id,at:now().toISOString()});
+    return {id:record.id,status:'finalized'};
+  }
+  async function listRecords(actor, patientId) {
+    const scope = await authorize(actor, patientId, 'clinical_record');
+    const snap=await patientRef(scope).collection('records').orderBy('createdAt','desc').limit(100).get();
+    return snap.docs.map(d=>({id:d.id,...d.data()}));
+  }
+  async function loadContext(scope) {
+    const actor={uid:scope.actorId,tenantId:scope.tenantId,role:scope.role};
+    await authorize(actor,scope.patientId,'clinical_ai');
+    const snap=await patientRef(scope).collection('records').orderBy('createdAt','desc').limit(100).get();
+    const records=snap.docs.filter(d=>d.data().status==='finalized' && typeof d.data().aiSummary==='string' && d.data().aiSummary.length > 0)
+      .map(d=>({id:d.id,text:redactIdentifiers(d.data().aiSummary),status:'finalized'}));
+    // AI input is limited to finalised, minimally scoped records.
+    while (JSON.stringify(records).length>MAX_BODY && records.length>1) records.pop();
+    return {patientId:scope.patientId,tenantId:scope.tenantId,records};
+  }
+  async function consumeQuota(scope) {
+    const day=now().toISOString().slice(0,10).replaceAll('-','');
+    const counter=db.doc(`tenants/${scope.tenantId}/aiUsage/${day}-${scope.actorId}`);
+    await db.runTransaction(async tx=>{
+      const previous=await tx.get(counter);
+      const count=previous.exists?previous.data().count:0;
+      if(!Number.isSafeInteger(count)||count>=20)throw Error('Daily AI limit reached');
+      tx.set(counter,{count:count+1,day,actorId:scope.actorId},{merge:true});
+    });
+  }
+  async function saveDraft(scope,draft) {
+    if(!KINDS.has(draft.kind)||draft.status!=='pending_review')throw Error('Invalid draft');
+    const ref=patientRef(scope).collection('aiDrafts').doc();
+    const obj={...draft,tenantId:scope.tenantId,patientId:scope.patientId,authorId:scope.actorId,version:0,createdAt:now().toISOString()};
+    await ref.create(obj);
+    return {id:ref.id,...obj};
+  }
+  async function audit(scope,item) {
+    await db.collection(`tenants/${scope.tenantId}/audit`).add({...item,actorId:scope.actorId,patientId:scope.patientId,at:now().toISOString()});
+  }
+  async function listDrafts(actor,patientId) {
+    const scope=await authorize(actor,patientId,'clinical_ai_review');
+    const snap=await patientRef(scope).collection('aiDrafts').orderBy('createdAt','desc').limit(30).get();
+    return snap.docs.map(d=>({id:d.id,...d.data()}));
+  }
+  async function transaction(callback) {
+    return db.runTransaction(async firestoreTx=>{
+      const tx={
+        async assertPermission(scope){
+          // Re-check permissions inside the transaction, not only before it.
+          const staff=await firestoreTx.get(db.doc(`tenants/${scope.tenantId}/staff/${scope.actorId}`));
+          const patient=await firestoreTx.get(patientRef(scope));
+          if(!staff.exists || staff.data().active!==true || staff.data().role!==scope.role || !patient.exists || patient.data().active===false || !clinicianAllowed(staff.data(),patient.data(),scope.actorId))throw Error('Forbidden');
+        },
+        async getDraft(scope,id){
+          if(!validId(id))throw Error('Invalid draft ID');
+          const doc=await firestoreTx.get(patientRef(scope).collection('aiDrafts').doc(id));
+          return doc.exists?{id:doc.id,...doc.data()}:null;
+        },
+        async appendRecord(scope,item){
+          if(!KINDS.has(item.kind))throw Error('Invalid kind');
+          // Do not let AI source records become instructions. Only approved content persists.
+          const record=patientRef(scope).collection('records').doc();
+          firestoreTx.create(record,{...item,text:JSON.stringify({summary:item.summary,suggestions:item.suggestions,limitations:item.limitations}),aiSummary:JSON.stringify({summary:item.summary,suggestions:item.suggestions,limitations:item.limitations}),origin:'ai_approved',createdAt:now().toISOString()});
+        },
+        async updateDraft(scope,id,patch){ firestoreTx.update(patientRef(scope).collection('aiDrafts').doc(id),{...patch,reviewedAt:now().toISOString()}); },
+        async audit(scope,item){ const ref=db.collection(`tenants/${scope.tenantId}/audit`).doc();firestoreTx.create(ref,{...item,actorId:scope.actorId,patientId:scope.patientId,at:now().toISOString()}); }
+      };
+      return callback(tx);
+    });
+  }
+  return { authenticate, authorize, listPatients, createPatient, configurePatient, addRecord, listRecords, loadContext, saveDraft, consumeQuota, audit, listDrafts, transaction };
+}
+export { patientPath };

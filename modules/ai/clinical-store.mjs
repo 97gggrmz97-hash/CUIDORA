@@ -43,11 +43,21 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
   async function bootstrapTestAdmin(token) {
     if(typeof token!=='string'||token.length<15||token.length>5000)throw Error('Unauthorized');
     let claims;try{claims=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
-    const uid=claims.uid,tenantId='Clinica-teste';
+    const uid=claims.uid; let tenantId='Clinica-teste';
     if(!validId(uid)||typeof claims.email!=='string'||claims.firebase?.sign_in_provider!=='password')throw Error('Forbidden');
     if(claims.email_verified!==true)throw Error('Forbidden: Bootstrap email unverified');
-    const staff=await db.doc(`tenants/${tenantId}/staff/${uid}`).get();
-    if(!staff.exists||staff.data().role!=='clinic_admin'||staff.data().active!==true)throw Error('Forbidden: Bootstrap membership unavailable');
+    // Resolve only explicitly allowed spelling variants of the synthetic clinic.
+    // Never grant privileges without an exact UID match in a server-controlled document.
+    const candidates=['Clinica-teste','clinica-teste','Clínica-teste','clínica-teste'];
+    const matches=[];
+    for(const candidate of candidates){
+      const member=await db.doc(`tenants/${candidate}/staff/${uid}`).get();
+      if(member.exists)matches.push({candidate,member});
+    }
+    if(matches.length!==1)throw Error(matches.length?'Forbidden: Bootstrap ambiguous membership':'Forbidden: Bootstrap missing document');
+    const {candidate,member:staff}=matches[0];tenantId=candidate;
+    if(staff.data().role!=='clinic_admin')throw Error('Forbidden: Bootstrap invalid role');
+    if(staff.data().active!==true)throw Error('Forbidden: Bootstrap inactive membership');
     const user=await auth.getUser(uid);
     if(user.disabled||user.emailVerified!==true||user.email!==claims.email)throw Error('Forbidden: Bootstrap identity mismatch');
     const existing=user.customClaims||{};

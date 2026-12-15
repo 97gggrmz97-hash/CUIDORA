@@ -3,6 +3,10 @@ function send(res,status,data){res.status(status).json(data);}
 function safeError(e){
  if(e?.message==='Unauthorized')return [401,'Acesso não autorizado'];
  if(e?.message==='Forbidden: Bootstrap email unverified')return [403,'Confirmação de e-mail ainda não reconhecida pelo servidor'];
+ if(e?.message==='Forbidden: Bootstrap missing document')return [403,'Documento do UID autenticado não encontrado nas clínicas de teste permitidas'];
+ if(e?.message==='Forbidden: Bootstrap ambiguous membership')return [403,'Vínculo duplicado em clínicas de teste'];
+ if(e?.message==='Forbidden: Bootstrap invalid role')return [403,'Campo role não corresponde a clinic_admin'];
+ if(e?.message==='Forbidden: Bootstrap inactive membership')return [403,'Campo active não é boolean true'];
  if(e?.message==='Forbidden: Bootstrap membership unavailable')return [403,'Vínculo administrativo ativo não encontrado na clínica de teste'];
  if(e?.message==='Forbidden: Bootstrap identity mismatch')return [403,'Identidade da conta não confirmada'];
  if(e?.message==='Forbidden: Bootstrap conflicting role')return [403,'Conta vinculada a outro perfil'];

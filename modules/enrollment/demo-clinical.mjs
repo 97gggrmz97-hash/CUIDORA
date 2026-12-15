@@ -1,3 +1,4 @@
+import {homeConfig,validateHome,metrics,timedBlocks,sessionDuration,protocols} from './home-plan.mjs';
 import {therapyReady,validateModalities,exams} from './modalities.mjs';
 import {assessmentScenarios,demoDocuments,validateCycle,validateProposal,applyProposal} from './monthly.mjs';
 
@@ -60,6 +61,35 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
 
   const patientCollection=name=>collection('patients').doc(patientId).collection(name);
   const cycles=()=>patientCollection('monthlyCycles');
+
+  const homePlans=()=>patientCollection('homePlans');
+  if(body.action==='home_list'){await requirePatient();const h=await homePlans().orderBy('createdAt','desc').limit(50).get();return {plans:h.docs.map(x=>({id:x.id,...x.data()}))};}
+  if(body.action==='session_feedback'){
+   await ready();if(!Object.hasOwn(scenarios,body.scenario)||!['not_reported','partial','completed','not_done'].includes(body.homeReport))throw Error('Invalid scenario');
+   const performance=metrics(body);const duration=sessionDuration(body.start,body.end);if(!dateValid(body.date))throw Error('Invalid date');
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:scenarios[body.scenario],status:'finalized',origin:'manual',recordType:'evolution',modality:'therapy',synthetic:true,createdAt:at(),sessionDate:body.date,start:body.start,end:body.end,durationMinutes:duration,performance,homeReport:body.homeReport});audit(tx,'session_feedback',{patientId,recordId:r.id});return {id:r.id};});
+  }
+  if(body.action==='protocol_result'){
+   if(!Object.hasOwn(protocols,body.protocol))throw Error('Invalid protocol');const performance=metrics(body);await requirePatient();
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:'Registro quantitativo fictício — '+protocols[body.protocol]+'; não representa aplicação ou escore normativo do instrumento.',protocol:body.protocol,performance,recordType:'protocol_result',status:'finalized',origin:'manual',synthetic:true,createdAt:at()});audit(tx,'protocol_result',{patientId,recordId:r.id});return {id:r.id};});
+  }
+  if(body.action==='home_generate'){
+   await ready();if(typeof complete!=='function'||!valid(body.recordId)||!valid(body.generalId))throw Error('Invalid prerequisites');
+   const config=homeConfig(body),session=await records().doc(body.recordId).get(),general=await records().doc(body.generalId).get();
+   if(!session.exists||session.data().recordType!=='evolution'||!session.data().sessionDate||session.data().synthetic!==true||!general.exists||general.data().kind!=='therapy'||general.data().origin!=='ai_approved'||general.data().synthetic!==true||config.dates[0]<session.data().sessionDate)throw Error('Invalid prerequisites');
+   const hist=await records().orderBy('createdAt','desc').limit(30).get();
+   const notes=hist.docs.filter(x=>x.data().synthetic===true&&x.data().status==='finalized'&&x.data().origin==='manual').map(x=>({id:x.id,text:x.data().text,performance:x.data().performance??null,homeReport:x.data().homeReport??null,recordType:x.data().recordType}));
+   const sourceIds=[...new Set([general.id,session.id,...notes.map(x=>x.id)])];
+   await db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const q=collection('quota').doc(at().slice(0,10)),p=await tx.get(q),n=p.exists?p.data().count:0;if(!Number.isSafeInteger(n)||n>=10)throw Error('Daily limit');tx.set(q,{count:n+1});});
+   const raw=await complete({maxTokens:4000,system:'Demonstração com casos fictícios. Crie atividades domiciliares seguras, individualizadas e curtas, exatamente nas datas selecionadas. Considere plano geral aprovado e evolução presencial e relato domiciliar. Não invente dados nem conclua regressão com uma sessão. Não prescreva procedimentos de risco, especialmente lactentes, alimentação e deglutição. Retorne JSON com goals, guidance, sourceIds, days: [{date,minutes,objective,activity,materials,instructions,stop}]. Campos textuais curtos. Cite obrigatoriamente IDs do plano geral e sessão. Revisão profissional obrigatória.',input:JSON.stringify({config,general:{id:general.id,summary:general.data().summary,suggestions:general.data().suggestions},session:{id:session.id,text:session.data().text,performance:session.data().performance,homeReport:session.data().homeReport},notes})});
+   const proposal=validateHome(raw,config.dates,sourceIds);if(!proposal.sourceIds.includes(general.id)||!proposal.sourceIds.includes(session.id))throw Error('Invalid home output');
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=homePlans().doc();tx.create(r,{...config,proposal,sourceIds,recordId:session.id,generalId:general.id,status:'pending',version:0,synthetic:true,createdAt:at()});audit(tx,'home_proposed',{patientId,planId:r.id});return {id:r.id};});
+  }
+  if(body.action==='home_review'){
+   if(!valid(body.id)||!['approve','discard'].includes(body.decision)||!Number.isInteger(body.version))throw Error('Invalid home output');
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const ref=homePlans().doc(body.id),snap=await tx.get(ref);if(!snap.exists||snap.data().status!=='pending'||snap.data().version!==body.version)throw Error('Invalid cycle state');const p=snap.data();const approved=body.decision==='approve'?validateHome(body.edited?{...body.edited,sourceIds:p.proposal.sourceIds}:p.proposal,p.dates,p.sourceIds):null;tx.update(ref,{status:approved?'approved':'discarded',approved,reviewedAt:at(),reviewerUid:uid,version:p.version+1});audit(tx,'home_'+body.decision,{patientId,planId:ref.id});return {ok:true};});
+  }
+
   if(body.action==='extras'){
    await requirePatient();const [c,d,f]=await Promise.all([cycles().orderBy('createdAt','desc').limit(24).get(),patientCollection('documents').limit(50).get(),patientCollection('finance').limit(100).get()]);
    return {cycles:c.docs.map(x=>({id:x.id,...x.data()})),documents:d.docs.map(x=>({id:x.id,...x.data()})),finance:f.docs.map(x=>({id:x.id,...x.data()}))};
@@ -132,7 +162,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
     updateDraft:async(_,id,patch)=>tx.update(drafts().doc(id),patch),
     audit:async(_,item)=>audit(tx,item.action,{patientId,draftId:item.draftId})
    }))});
-   return review({actor:{uid},patientId,draftId:body.draftId,version:body.version,decision:body.decision});
+   return review({actor:{uid},patientId,draftId:body.draftId,version:body.version,decision:body.decision,edited:body.edited});
   }
   throw Error('Invalid action');
  };

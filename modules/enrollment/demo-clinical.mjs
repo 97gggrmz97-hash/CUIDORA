@@ -49,7 +49,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   const drafts=()=>collection('patients').doc(patientId).collection('drafts');
   if(body.action==='record'){
    if(!Object.hasOwn(scenarios,body.scenario))throw Error('Invalid scenario');
-   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:scenarios[body.scenario],status:'finalized',origin:'manual',synthetic:true,createdAt:at()});audit(tx,'demo_record_created',{patientId});return {ok:true};});
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:scenarios[body.scenario],status:'finalized',origin:'manual',recordType:body.recordType==='assessment'?'assessment':'evolution',synthetic:true,createdAt:at()});audit(tx,'demo_record_created',{patientId});return {ok:true};});
   }
   if(body.action==='history'){await requirePatient();const [r,d]=await Promise.all([records().orderBy('createdAt','desc').limit(50).get(),drafts().orderBy('createdAt','desc').limit(30).get()]);return {records:r.docs.map(x=>({id:x.id,...x.data()})),drafts:d.docs.map(x=>({id:x.id,...x.data()}))};}
   const authorize=async()=>{await check();await requirePatient();return scope;};

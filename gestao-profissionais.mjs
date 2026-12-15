@@ -1,4 +1,4 @@
-import {renderDemo} from '/demo-panel.mjs?v=10';
+import {renderDemo} from '/demo-panel.mjs?v=11';
 import {authMessage} from '/modules/enrollment/auth-messages.mjs';
 const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin';let token=null;
 const message=x=>$('status').textContent=x;

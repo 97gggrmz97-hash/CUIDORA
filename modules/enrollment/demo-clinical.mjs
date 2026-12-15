@@ -1,3 +1,5 @@
+import {child,adult} from './clinical-templates.mjs';
+import {anamnesisType} from './home-plan.mjs';
 import {validateSessionTable} from './session-table.mjs';
 import {homeConfig,validateHome,metrics,timedBlocks,sessionDuration,protocols} from './home-plan.mjs';
 import {therapyReady,validateModalities,exams} from './modalities.mjs';
@@ -38,11 +40,16 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   const audit=(tx,action,extra={})=>tx.create(collection('audit').doc(),{actorUid:uid,action,at:at(),...extra});
   if(body.action==='dashboard'){
    const [patients,agenda]=await Promise.all([collection('patients').limit(2).get(),collection('agenda').orderBy('date','asc').limit(100).get()]);
-   return {patients:patients.docs.map(d=>({id:d.id,displayName:d.data().displayName,modalities:d.data().modalities??['therapy'],exams:d.data().exams??[],areas:d.data().areas??[]})),agenda:agenda.docs.map(d=>({id:d.id,...d.data()})),availablePatients:fixedPatients,clinicalEnabled:false};
+   return {patients:patients.docs.map(d=>({id:d.id,displayName:d.data().displayName,birthDate:d.data().birthDate??null,profile:d.data().profile??null,modalities:d.data().modalities??['therapy'],exams:d.data().exams??[],areas:d.data().areas??[]})),agenda:agenda.docs.map(d=>({id:d.id,...d.data()})),availablePatients:fixedPatients,clinicalEnabled:false};
   }
   if(body.action==='add_demo_patient'){
    if(!patientValid)throw Error('Invalid patient');const modes=validateModalities(body);
    return db.runTransaction(async tx=>{await check(tx);const ref=collection('patients').doc(patientId);const p=await tx.get(ref);if(!p.exists){tx.create(ref,{displayName:fixedPatients.find(x=>x.id===patientId).displayName,...modes,synthetic:true,createdAt:at()});audit(tx,'demo_patient_added',{patientId});}return {ok:true};});
+  }
+  if(body.action==='demo_profile_save'){
+   if(!patientValid||!['João Exemplo','Maria Exemplo','Paciente fictício 01','Paciente fictício 02'].includes(body.displayName)||!dateValid(body.birthDate)||body.birthDate>at().slice(0,10)||!['not_informed','female','male','other'].includes(body.sex)||!['none','mother','father','guardian'].includes(body.guardian))throw Error('Invalid profile');
+   const modes=validateModalities(body);
+   return db.runTransaction(async tx=>{await check(tx);const ref=collection('patients').doc(patientId),p=await tx.get(ref);if(!p.exists||p.data().synthetic!==true)throw Error('Forbidden');tx.update(ref,{displayName:body.displayName,birthDate:body.birthDate,profile:{sex:body.sex,guardian:body.guardian},...modes});audit(tx,'demo_profile_saved',{patientId});return {ok:true};});
   }
   async function requirePatient(tx){if(!patientValid)throw Error('Invalid patient');const p=await (tx?tx.get(collection('patients').doc(patientId)):collection('patients').doc(patientId).get());if(!p.exists||p.data().synthetic!==true)throw Error('Forbidden');}
   if(body.action==='schedule'){
@@ -54,6 +61,11 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   if(body.action==='modalities_update'){const modes=validateModalities(body);return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);tx.update(collection('patients').doc(patientId),modes);audit(tx,'demo_modalities_updated',{patientId});return {ok:true};});}
   async function ready(){await requirePatient();const p=await collection('patients').doc(patientId).get();const r=await records().limit(500).get();if(!therapyReady(r.docs.map(x=>x.data()),p.data()))throw Error('Invalid prerequisites');}
   if(body.action==='exam_record'){if(!Object.hasOwn(exams,body.exam)||!['completed','return','referral'].includes(body.outcome))throw Error('Invalid exam');return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const p=await tx.get(collection('patients').doc(patientId));if(!p.data().modalities?.includes('exam')||!p.data().exams?.includes(body.exam))throw Error('Invalid exam');const r=records().doc();tx.create(r,{text:exams[body.exam]+' — registro fictício, sem resultado diagnóstico.',exam:body.exam,outcome:body.outcome,recordType:'exam',modality:'exam',status:'finalized',origin:'manual',synthetic:true,createdAt:at()});audit(tx,'demo_exam_recorded',{patientId});return {ok:true};});}
+  if(body.action==='demo_anamnesis'){
+   await requirePatient();const p=await collection('patients').doc(patientId).get();if(!p.data().birthDate||!p.data().profile||body.confirmed!==true)throw Error('Invalid prerequisites');const type=anamnesisType(p.data().birthDate,at().slice(0,10)),template=type==='child'?child:adult;
+   const allowed=['not_informed','not_applicable','yes','no','example'];const answers=body.answers;if(!Array.isArray(answers)||answers.length!==template.length||answers.some((row,i)=>!Array.isArray(row)||row.length!==template[i].fields.length||row.some(x=>!allowed.includes(x))))throw Error('Invalid anamnesis');
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const latest=await tx.get(collection('patients').doc(patientId));if(latest.data().birthDate!==p.data().birthDate)throw Error('Invalid profile');const r=records().doc();tx.create(r,{text:'Anamnese '+(type==='child'?'infantil':'adulta')+' fictícia estruturada; respostas simuladas, sem validade clínica.',template:type,answers,recordType:'anamnesis',modality:'therapy',status:'finalized',origin:'manual',synthetic:true,createdAt:at(),authorUid:uid});audit(tx,'demo_anamnesis_finalized',{patientId,recordId:r.id});return {ok:true};});
+  }
   if(body.action==='record'){
    const options=body.recordType==='assessment'?assessmentScenarios:scenarios;if(['assessment','anamnesis'].includes(body.recordType)&&body.confirmed!==true)throw Error('Invalid confirmation');if(!Object.hasOwn(options,body.scenario))throw Error('Invalid scenario');
    return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:options[body.scenario],status:'finalized',origin:'manual',modality:'therapy',recordType:['anamnesis','assessment'].includes(body.recordType)?body.recordType:'evolution',synthetic:true,createdAt:at()});audit(tx,'demo_record_created',{patientId});return {ok:true};});

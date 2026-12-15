@@ -100,8 +100,13 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     // Explicit professional-curated summary, not the raw clinical note, goes to Claude.
     const minimum = aiSummary == null || aiSummary === '' ? null : sanitizeText(aiSummary, 4000);
     const record = patientRef(scope).collection('records').doc();
-    await record.create({text:body,aiSummary:minimum,status:'finalized',origin:'manual',authorId:actor.uid,createdAt:now().toISOString()});
-    await db.collection(`tenants/${scope.tenantId}/audit`).add({actorId:actor.uid,patientId,action:'record_created',recordId:record.id,at:now().toISOString()});
+    await db.runTransaction(async tx=>{
+      const staff=await tx.get(db.doc(`tenants/${scope.tenantId}/staff/${actor.uid}`));
+      const patient=await tx.get(patientRef(scope));
+      if(!staff.exists||staff.data().active!==true||staff.data().role!==actor.role||!patient.exists||patient.data().active===false||!clinicianAllowed(staff.data(),patient.data(),actor.uid))throw Error('Forbidden');
+      tx.create(record,{text:body,aiSummary:minimum,status:'finalized',origin:'manual',authorId:actor.uid,createdAt:now().toISOString()});
+      tx.create(db.collection(`tenants/${scope.tenantId}/audit`).doc(),{actorId:actor.uid,patientId,action:'record_created',recordId:record.id,at:now().toISOString()});
+    });
     return {id:record.id,status:'finalized'};
   }
   async function listRecords(actor, patientId) {

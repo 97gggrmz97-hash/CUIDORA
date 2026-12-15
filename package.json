@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test backup/crypto.test.mjs modules/maps/*.test.mjs"
+    "test": "node --test backup/crypto.test.mjs modules/maps/*.test.mjs modules/enrollment/*.test.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "^2.0.0"
+    "@vercel/blob": "^2.0.0",
+    "firebase-admin": "^13.0.0"
   }
 }

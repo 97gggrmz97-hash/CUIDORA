@@ -1,0 +1,16 @@
+import {enrollment} from '../modules/enrollment/store.mjs';
+export default async function handler(req,res){
+ res.setHeader('Cache-Control','no-store');
+ if(req.method!=='POST')return res.status(405).json({error:'Método não permitido'});
+ if(process.env.VERCEL_ENV!=='production')return res.status(503).json({error:'Cadastro real disponível somente no domínio oficial'});
+ if(!req.headers['content-type']?.startsWith('application/json')||Number(req.headers['content-length']||0)>12000)return res.status(400).json({error:'Solicitação inválida'});
+ const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization||'')?.[1];
+ if(!token)return res.status(401).json({error:'Autenticação necessária'});
+ try{
+ const body=typeof req.body==='string'?JSON.parse(req.body):req.body;if(!body||JSON.stringify(body).length>12000)throw Error('Invalid profile');
+ const config=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');if(config.project_id!=='cuidora-99c77')throw Error('Configuration');
+ const {initializeApp,getApps,cert}=await import('firebase-admin/app');const {getAuth}=await import('firebase-admin/auth');const {getFirestore}=await import('firebase-admin/firestore');
+ const app=getApps().find(a=>a.name==='cuidora-enrollment')||initializeApp({credential:cert(config),projectId:config.project_id},'cuidora-enrollment');
+ return res.status(200).json(await enrollment({auth:getAuth(app),db:getFirestore(app)})(token,body));
+ }catch(e){const m=e.message;return res.status(m==='Unauthorized'?401:m==='Verify email'||m==='Forbidden'?403:m==='Invalid profile'?422:503).json({error:m==='Verify email'?'Confirme seu e-mail antes de enviar':m==='Forbidden'?'Conta não elegível para novo cadastro':m==='Invalid profile'?'Confira os dados profissionais':m==='Unauthorized'?'Sessão inválida':'Cadastro temporariamente indisponível'});}
+}

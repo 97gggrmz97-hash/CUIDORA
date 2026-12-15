@@ -1,0 +1,18 @@
+const professions={Fonoaudiologia:'CRFA',Medicina:'CRM',Psicologia:'CRP',Fisioterapia:'CREFITO',Enfermagem:'COREN',Nutrição:'CRN',Odontologia:'CRO','Terapia ocupacional':'CREFITO'};
+const states='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
+const uidValid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
+function field(p,k,max){if(typeof p[k]!=='string'||!p[k].trim()||p[k].trim().length>max)throw Error('Invalid profile');return p[k].trim();}
+export function profile(p){const displayName=field(p,'displayName',120),profession=field(p,'profession',60),council=field(p,'council',20).toUpperCase(),registration=field(p,'registration',40).toUpperCase(),state=field(p,'state',2).toUpperCase(),city=field(p,'city',100),specialty=field(p,'specialty',120);if(!Object.hasOwn(professions,profession)||professions[profession]!==council||!states.includes(state)||!/^[-A-Z0-9./ ]{2,40}$/.test(registration)||p.acknowledged!==true)throw Error('Invalid profile');return {displayName,profession,council,registration,state,city,specialty};}
+export function enrollment({auth,db,now=()=>new Date()}){
+ return async function submit(token,body){
+ if(typeof token!=='string'||token.length>5000)throw Error('Unauthorized');
+ let claims;try{claims=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
+ if(!uidValid(claims.uid)||claims.email_verified!==true||typeof claims.email!=='string')throw Error('Verify email');
+ const user=await auth.getUser(claims.uid);if(user.disabled||!user.emailVerified||user.email!==claims.email||user.customClaims?.cuidora_role||user.customClaims?.cuidora_tenant_id)throw Error('Forbidden');
+ const ref=db.doc('productionProfessionalApplications/'+claims.uid);
+ if(body.action==='status'){const s=await ref.get();return {status:s.exists?s.data().status:'not_submitted'};}
+ if(body.action!=='submit')throw Error('Invalid profile');
+ const p=profile(body.profile||{});
+ return db.runTransaction(async tx=>{const old=await tx.get(ref);if(old.exists)return {status:old.data().status};tx.create(ref,{...p,uid:claims.uid,email:user.email,status:'pending',environment:'production',privacyVersion:'2026-12-15',createdAt:now().toISOString()});return {status:'pending'};});
+ };
+}

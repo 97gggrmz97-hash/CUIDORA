@@ -16,3 +16,5 @@ jobs:
       - run: node --check cadastro.mjs && node --check api/professional-enrollment.js && node --check demo-panel.mjs && node --check api/professional-demo.js && node --check patient-panel.mjs && node --check api/patient-records.js
 
       - run: node --check home-panel.mjs && node --check modules/enrollment/home-plan.mjs
+
+      - run: node --check form-autosave.mjs

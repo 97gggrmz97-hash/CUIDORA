@@ -16,7 +16,7 @@ Todas as variáveis são **segredos exclusivamente server-side**; nunca colocá-
 - `ANTHROPIC_MODEL` ou `CLAUDE_MODEL`: identificador do modelo habilitado na conta.
 - `FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON`: JSON completo de uma conta de serviço específica para acesso clínico ao projeto Firebase `cuidora-99c77`. **Não reutilizar conta de leitura de backup.**
 
-Se qualquer uma faltar, o serviço retorna HTTP 503 sem acessar prontuários ou Claude.
+Sem a credencial Firebase, o serviço falha fechado (HTTP 503). Sem a chave ou modelo Claude, somente a geração de IA fica indisponível; autenticação, cadastro, prontuário e revisão autorizada continuam independentes. Nenhuma cota de IA é consumida nesse caso.
 
 ## Identidade e caminhos
 

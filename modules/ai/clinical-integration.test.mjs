@@ -129,3 +129,5 @@ test('records remain accessible when AI is disabled',async()=>{
  assert.equal((await ctx.service.store.listRecords(ctx.actors.alice,'p1')).length,1);
  assert.deepEqual(await ctx.service.store.listDrafts(ctx.actors.alice,'p1'),[]);
 });
+
+test('Firebase clinical workflow remains operational without Claude configuration',async()=>{const ctx=setup();const auth={verifyIdToken:async()=>({uid:'alice',cuidora_tenant_id:'tenant_a',cuidora_role:'professional'})};const service=createClinicalService({auth,db:ctx.db});assert.equal(service.aiAvailable,false);const actor=await service.store.authenticate('testing-token-alice');await service.store.addRecord(actor,'p1','Nota fictícia','Resumo fictício');assert.equal((await service.store.listRecords(actor,'p1')).length,1);await assert.rejects(service.generate({actor,patientId:'p1',kind:'therapy'}),/Clinical AI not configured/);assert.equal([...ctx.db.map.keys()].filter(k=>k.includes('/aiDrafts/')||k.includes('/aiUsage/')).length,0);});

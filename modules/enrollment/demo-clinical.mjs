@@ -1,3 +1,4 @@
+import {validateSessionTable} from './session-table.mjs';
 import {homeConfig,validateHome,metrics,timedBlocks,sessionDuration,protocols} from './home-plan.mjs';
 import {therapyReady,validateModalities,exams} from './modalities.mjs';
 import {assessmentScenarios,demoDocuments,validateCycle,validateProposal,applyProposal} from './monthly.mjs';
@@ -95,6 +96,20 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
    return {cycles:c.docs.map(x=>({id:x.id,...x.data()})),documents:d.docs.map(x=>({id:x.id,...x.data()})),finance:f.docs.map(x=>({id:x.id,...x.data()}))};
   }
   if(body.action==='monthly_versions'){await requirePatient();if(typeof body.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month))throw Error('Invalid cycle');const v=await cycles().doc(body.month).collection('versions').orderBy('archivedAt','desc').limit(24).get();return {versions:v.docs.map(x=>({id:x.id,...x.data()}))};}
+  if(body.action==='session_table_generate'){
+   await ready();if(typeof complete!=='function'||!valid(body.generalId)||!dateValid(body.date))throw Error('Invalid prerequisites');const duration=sessionDuration(body.start,body.end);
+   const general=await records().doc(body.generalId).get();if(!general.exists||general.data().kind!=='therapy'||general.data().origin!=='ai_approved'||general.data().synthetic!==true)throw Error('Invalid general plan');
+   const h=await records().orderBy('createdAt','desc').limit(40).get();const notes=h.docs.filter(x=>x.data().origin==='manual'&&x.data().status==='finalized'&&x.data().synthetic===true).map(x=>({id:x.id,text:x.data().text,performance:x.data().performance??null}));
+   // No verified knowledge-base excerpts currently provisioned. Fail closed for physiology.
+   const references=[];
+   await db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const q=collection('quota').doc(at().slice(0,10)),p=await tx.get(q),n=p.exists?p.data().count:0;if(!Number.isSafeInteger(n)||n>=10)throw Error('Daily limit');tx.set(q,{count:n+1});});
+   const raw=await complete({maxTokens:3500,system:'Caso exclusivamente fictício. Proponha tabela de sessão individualizada baseada no plano aprovado e nas observações. Não invente achados ou referências. Não recomende procedimentos de risco. Fisiologia sem fonte técnica aprovada deve ficar não verificada; não use conhecimento memorizado como citação. Retorne JSON {rows:[{kind,objective,technique,physiology,materials,dosage,minutes,referenceIds}]}. kind: activity, family, preparation ou record. Total de minutos exato, incluir devolutiva family. referenceIds exclusivamente IDs de referências fornecidas. Sem observações inventadas. Revisão obrigatória.',input:JSON.stringify({duration,general:{id:general.id,summary:general.data().summary,suggestions:general.data().suggestions},notes,references})});
+   const rows=validateSessionTable(raw.rows,duration,[]);return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=patientCollection('sessionTables').doc();tx.create(r,{date:body.date,start:body.start,end:body.end,duration,generalId:general.id,sourceIds:[general.id,...notes.map(x=>x.id)],rows,status:'pending',version:0,synthetic:true,createdAt:at()});audit(tx,'session_table_proposed',{patientId,id:r.id});return {id:r.id};});
+  }
+  if(body.action==='session_table_list'){await requirePatient();const r=await patientCollection('sessionTables').orderBy('createdAt','desc').limit(50).get();return {tables:r.docs.map(x=>({id:x.id,...x.data()}))};}
+  if(body.action==='session_table_review'||body.action==='session_table_observe'){
+   if(!valid(body.id)||!Number.isInteger(body.version))throw Error('Invalid session table');return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const ref=patientCollection('sessionTables').doc(body.id),snap=await tx.get(ref);if(!snap.exists||snap.data().version!==body.version)throw Error('Invalid cycle state');const p=snap.data();if(body.action==='session_table_review'){if(p.status!=='pending'||!['approve','discard'].includes(body.decision))throw Error('Invalid cycle state');const rows=body.decision==='approve'?validateSessionTable(body.rows??p.rows,p.duration,[]):p.rows;tx.update(ref,{rows,status:body.decision==='approve'?'approved':'discarded',version:p.version+1,reviewedAt:at(),reviewerUid:uid});}else{if(p.status!=='approved'||!Number.isInteger(body.row)||body.row<0||body.row>=p.rows.length||!['performed','partial','not_performed','not_observed'].includes(body.observation))throw Error('Invalid session table');const r=ref.collection('observations').doc();tx.create(r,{row:body.row,observation:body.observation,authorUid:uid,createdAt:at(),synthetic:true});tx.update(ref,{version:p.version+1,rows:p.rows.map((x,i)=>i===body.row?{...x,observations:body.observation}:x)});}audit(tx,body.action,{patientId,id:ref.id});return {ok:true};});
+  }
   if(body.action==='monthly_generate'){await ready();
    await requirePatient();if(typeof complete!=='function')throw Error('Invalid AI unavailable');
    const revision=body.revision===true,config=validateCycle(body);

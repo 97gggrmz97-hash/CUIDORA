@@ -21,7 +21,7 @@ const kinds=new Set(['therapy','next_session','home','progress']);
 const dateValid=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
 const timeValid=x=>typeof x==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x);
 const minutes=x=>Number(x.slice(0,2))*60+Number(x.slice(3));
-export function demoService({auth,db,complete,now=()=>new Date()}){
+export function demoService({auth,db,complete,library,now=()=>new Date()}){
  async function access(token){
   let c;try{c=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
   if(!valid(c.uid)||c.email_verified!==true)throw Error('Forbidden');
@@ -66,7 +66,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   if(body.action==='abfw_image_put'||body.action==='abfw_image_get'){
    const imageMode=body.mode??'naming';if(!['naming','vocabulary'].includes(imageMode)||!Number.isInteger(body.index)||body.index<0||body.index>=modeItems(imageMode).length)throw Error('Invalid image');
    const ref=collection('privateAbfwImages').doc(imageMode+'_'+body.index);
-   if(body.action==='abfw_image_get'){const snap=await ref.get();return {jpeg:snap.exists?snap.data().jpeg:null};}
+   if(body.action==='abfw_image_get'){if(imageMode==='naming'&&library){const jpeg=await library(imageMode,body.index);if(jpeg)return {jpeg};}const snap=await ref.get();return {jpeg:snap.exists?snap.data().jpeg:null};}
    if(body.licensed!==true||typeof body.jpeg!=='string'||body.jpeg.length>85000||!/^[A-Za-z0-9+/]+={0,2}$/.test(body.jpeg))throw Error('Invalid image');
    const bytes=Buffer.from(body.jpeg,'base64');if(bytes.length<100||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)throw Error('Invalid image');
    return db.runTransaction(async tx=>{await check(tx);tx.set(ref,{jpeg:body.jpeg,updatedAt:at(),ownerUid:uid,licensed:true});audit(tx,'abfw_private_image_import',{mode:imageMode,index:body.index});return {ok:true};});

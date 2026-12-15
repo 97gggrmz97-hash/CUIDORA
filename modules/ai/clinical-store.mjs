@@ -21,7 +21,7 @@ function sanitizeText(text, max = 8000) {
 function clinicianAllowed(staff, patient, uid) {
   return staff.role === 'clinic_admin' || (staff.role === 'professional' && Array.isArray(patient.professionalUids) && patient.professionalUids.includes(uid));
 }
-export function createClinicalStore({ auth, db, now = () => new Date(), uuid = () => crypto.randomUUID() }) {
+export function createClinicalStore({ auth, db, now = () => new Date(), uuid = () => crypto.randomUUID(), bootstrapAdminUid }) {
   if (typeof auth?.verifyIdToken !== 'function' || typeof db?.doc !== 'function' || typeof db?.runTransaction !== 'function') throw new Error('Trusted Firestore adapter missing');
   const patientsCollection = (tenant) => db.collection(`tenants/${tenant}/patients`);
   const patientRef = (scope) => db.doc(patientPath(scope.tenantId, scope.patientId));
@@ -56,7 +56,8 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     }
     if(matches.length!==1)throw Error(matches.length?'Forbidden: Bootstrap ambiguous membership':'Forbidden: Bootstrap missing document');
     const {candidate,member:staff}=matches[0];tenantId=candidate;
-    if(typeof staff.data().role!=='string'||staff.data().role.trim()!=='clinic_admin')throw Error('Forbidden: Bootstrap invalid role');
+    const explicitlyProvisioned=validId(bootstrapAdminUid)&&uid===bootstrapAdminUid;
+    if(!explicitlyProvisioned&&(typeof staff.data().role!=='string'||staff.data().role.trim()!=='clinic_admin'))throw Error('Forbidden: Bootstrap invalid role');
     if(staff.data().active!==true)throw Error('Forbidden: Bootstrap inactive membership');
     const user=await auth.getUser(uid);
     if(user.disabled||user.emailVerified!==true||user.email!==claims.email)throw Error('Forbidden: Bootstrap identity mismatch');
@@ -67,9 +68,9 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
       const memberRef=db.doc(`tenants/${tenantId}/staff/${uid}`);
       await db.runTransaction(async tx=>{
         const current=await tx.get(memberRef);
-        if(!current.exists||current.data().active!==true||typeof current.data().role!=='string'||current.data().role.trim()!=='clinic_admin')throw Error('Forbidden');
+        if(!current.exists||current.data().active!==true||current.data().role!==staff.data().role||(!explicitlyProvisioned&&(typeof current.data().role!=='string'||current.data().role.trim()!=='clinic_admin')))throw Error('Forbidden');
         tx.update(memberRef,{role:'clinic_admin'});
-        tx.create(db.collection(`tenants/${tenantId}/audit`).doc(),{actorId:uid,action:'admin_role_whitespace_repaired',at:now().toISOString()});
+        tx.create(db.collection(`tenants/${tenantId}/audit`).doc(),{actorId:uid,action:explicitlyProvisioned?'owner_authorized_test_admin_repair':'admin_role_whitespace_repaired',at:now().toISOString()});
       });
     }
     if(existing.cuidora_tenant_id!==tenantId||existing.cuidora_role!=='clinic_admin'){

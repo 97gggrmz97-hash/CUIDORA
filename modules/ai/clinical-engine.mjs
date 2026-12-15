@@ -32,10 +32,10 @@ export function claudeAdapter({apiKey,model,fetchImpl=fetch}) {
  if(!apiKey||!model) throw new Error('Claude configuration missing');
  return async ({system,input})=>{
   const response=await fetchImpl('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01'},body:JSON.stringify({model,max_tokens:1800,system,messages:[{role:'user',content:input}]}),signal:AbortSignal.timeout(30000)});
-  if(!response.ok) throw new Error('Claude request failed');
+  if(!response.ok) throw new Error('Claude HTTP '+response.status);
   const body=await response.json();
   const text=Array.isArray(body.content)?body.content.filter(x=>x.type==='text').map(x=>x.text).join(''):'';
   if(text.length>30000)throw Error('Invalid AI output');
-  return JSON.parse(text);
+  try{return JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''));}catch{throw Error('Invalid AI output');}
  };
 }

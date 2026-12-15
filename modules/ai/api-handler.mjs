@@ -11,6 +11,15 @@ function safeError(e){
  if(e?.message==='Forbidden: Bootstrap identity mismatch')return [403,'Identidade da conta não confirmada'];
  if(e?.message==='Forbidden: Bootstrap conflicting role')return [403,'Conta vinculada a outro perfil'];
  if(e?.message==='Forbidden')return [403,'Acesso negado'];
+ if(e?.message==='Invalid clinical context')return [422,'Registre uma evolução com resumo revisado para Claude'];
+ if(e?.message==='Invalid AI output')return [502,'Claude retornou resposta fora do formato esperado'];
+ if(e?.message==='Claude HTTP 401'||e?.message==='Claude HTTP 403')return [503,'Claude recusou a credencial da API'];
+ if(e?.message==='Claude HTTP 400')return [503,'Claude recusou a solicitação: verifique modelo e saldo da API'];
+ if(e?.message==='Claude HTTP 404')return [503,'Modelo Claude indisponível para esta chave'];
+ if(e?.message==='Claude HTTP 429')return [503,'Limite de uso da Claude atingido'];
+ if(/^Claude HTTP [0-9]{3}$/.test(e?.message||''))return [503,'Claude indisponível temporariamente'];
+ if(e?.message==='Daily AI limit reached')return [429,'Limite diário de IA da CUIDORA atingido'];
+ if(e?.name==='TimeoutError'||e?.name==='AbortError')return [504,'Tempo de resposta da Claude excedido'];
  if(/Invalid|Missing|empty|too large|Draft unavailable|Context mismatch/.test(e?.message||''))return [422,'Dados inválidos ou desatualizados'];
  if(e?.message==='Clinical AI not configured'||e?.message==='Clinical Firebase not configured'||e?.message==='Clinical Firebase identity mismatch')return [503,'Serviço clínico indisponível'];
  return [503,'Operação indisponível'];

@@ -1,0 +1,16 @@
+name: Enrollment tests
+on:
+  push:
+    branches: [cadastro-definitivo, main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test modules/enrollment/*.test.mjs
+      - run: node --check cadastro.mjs && node --check api/professional-enrollment.js

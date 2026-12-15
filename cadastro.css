@@ -3,3 +3,5 @@
 .record-list{max-height:none;overflow:visible}.clinical-record h3{color:#0f555b;margin:14px 0 8px}.clinical-record h4{font-size:.95rem;margin:16px 0 6px}.clinical-record p{margin:6px 0 12px}.clinical-record ul{padding-left:22px;list-style:disc}.clinical-record ul li{padding:5px 0;border:0}.clinical-record{overflow-wrap:anywhere}
 
 .session-fields{background:#f0f7f6;border:1px solid #d4e7e4;border-radius:10px;padding:14px;display:grid;gap:12px}.session-times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.session-fields output,.session-meta{font-weight:600;color:#0f555b}.session-fields p{margin:0}
+
+[hidden]{display:none!important}.draft button{margin-top:8px}.draft select,.draft input{margin:6px 0}.draft p{overflow-wrap:anywhere}

@@ -1,3 +1,4 @@
+import {therapyReady,validateModalities,exams} from './modalities.mjs';
 import {assessmentScenarios,demoDocuments,validateCycle,validateProposal,applyProposal} from './monthly.mjs';
 
 import {createClinicalEngine,claudeAdapter} from '../ai/clinical-engine.mjs';
@@ -35,11 +36,11 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   const audit=(tx,action,extra={})=>tx.create(collection('audit').doc(),{actorUid:uid,action,at:at(),...extra});
   if(body.action==='dashboard'){
    const [patients,agenda]=await Promise.all([collection('patients').limit(2).get(),collection('agenda').orderBy('date','asc').limit(100).get()]);
-   return {patients:patients.docs.map(d=>({id:d.id,displayName:d.data().displayName})),agenda:agenda.docs.map(d=>({id:d.id,...d.data()})),availablePatients:fixedPatients,clinicalEnabled:false};
+   return {patients:patients.docs.map(d=>({id:d.id,displayName:d.data().displayName,modalities:d.data().modalities??['therapy'],exams:d.data().exams??[],areas:d.data().areas??[]})),agenda:agenda.docs.map(d=>({id:d.id,...d.data()})),availablePatients:fixedPatients,clinicalEnabled:false};
   }
   if(body.action==='add_demo_patient'){
-   if(!patientValid)throw Error('Invalid patient');
-   return db.runTransaction(async tx=>{await check(tx);const ref=collection('patients').doc(patientId);const p=await tx.get(ref);if(!p.exists){tx.create(ref,{displayName:fixedPatients.find(x=>x.id===patientId).displayName,synthetic:true,createdAt:at()});audit(tx,'demo_patient_added',{patientId});}return {ok:true};});
+   if(!patientValid)throw Error('Invalid patient');const modes=validateModalities(body);
+   return db.runTransaction(async tx=>{await check(tx);const ref=collection('patients').doc(patientId);const p=await tx.get(ref);if(!p.exists){tx.create(ref,{displayName:fixedPatients.find(x=>x.id===patientId).displayName,...modes,synthetic:true,createdAt:at()});audit(tx,'demo_patient_added',{patientId});}return {ok:true};});
   }
   async function requirePatient(tx){if(!patientValid)throw Error('Invalid patient');const p=await (tx?tx.get(collection('patients').doc(patientId)):collection('patients').doc(patientId).get());if(!p.exists||p.data().synthetic!==true)throw Error('Forbidden');}
   if(body.action==='schedule'){
@@ -48,9 +49,12 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   }
   const records=()=>collection('patients').doc(patientId).collection('records');
   const drafts=()=>collection('patients').doc(patientId).collection('drafts');
+  if(body.action==='modalities_update'){const modes=validateModalities(body);return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);tx.update(collection('patients').doc(patientId),modes);audit(tx,'demo_modalities_updated',{patientId});return {ok:true};});}
+  async function ready(){await requirePatient();const p=await collection('patients').doc(patientId).get();const r=await records().limit(500).get();if(!therapyReady(r.docs.map(x=>x.data()),p.data()))throw Error('Invalid prerequisites');}
+  if(body.action==='exam_record'){if(!Object.hasOwn(exams,body.exam)||!['completed','return','referral'].includes(body.outcome))throw Error('Invalid exam');return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const p=await tx.get(collection('patients').doc(patientId));if(!p.data().modalities?.includes('exam')||!p.data().exams?.includes(body.exam))throw Error('Invalid exam');const r=records().doc();tx.create(r,{text:exams[body.exam]+' — registro fictício, sem resultado diagnóstico.',exam:body.exam,outcome:body.outcome,recordType:'exam',modality:'exam',status:'finalized',origin:'manual',synthetic:true,createdAt:at()});audit(tx,'demo_exam_recorded',{patientId});return {ok:true};});}
   if(body.action==='record'){
-   const options=body.recordType==='assessment'?assessmentScenarios:scenarios;if(!Object.hasOwn(options,body.scenario))throw Error('Invalid scenario');
-   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:options[body.scenario],status:'finalized',origin:'manual',recordType:body.recordType==='assessment'?'assessment':'evolution',synthetic:true,createdAt:at()});audit(tx,'demo_record_created',{patientId});return {ok:true};});
+   const options=body.recordType==='assessment'?assessmentScenarios:scenarios;if(['assessment','anamnesis'].includes(body.recordType)&&body.confirmed!==true)throw Error('Invalid confirmation');if(!Object.hasOwn(options,body.scenario))throw Error('Invalid scenario');
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:options[body.scenario],status:'finalized',origin:'manual',modality:'therapy',recordType:['anamnesis','assessment'].includes(body.recordType)?body.recordType:'evolution',synthetic:true,createdAt:at()});audit(tx,'demo_record_created',{patientId});return {ok:true};});
   }
   if(body.action==='history'){await requirePatient();const [r,d]=await Promise.all([records().orderBy('createdAt','desc').limit(50).get(),drafts().orderBy('createdAt','desc').limit(30).get()]);return {records:r.docs.map(x=>({id:x.id,...x.data()})),drafts:d.docs.map(x=>({id:x.id,...x.data()}))};}
 
@@ -61,7 +65,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
    return {cycles:c.docs.map(x=>({id:x.id,...x.data()})),documents:d.docs.map(x=>({id:x.id,...x.data()})),finance:f.docs.map(x=>({id:x.id,...x.data()}))};
   }
   if(body.action==='monthly_versions'){await requirePatient();if(typeof body.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month))throw Error('Invalid cycle');const v=await cycles().doc(body.month).collection('versions').orderBy('archivedAt','desc').limit(24).get();return {versions:v.docs.map(x=>({id:x.id,...x.data()}))};}
-  if(body.action==='monthly_generate'){
+  if(body.action==='monthly_generate'){await ready();
    await requirePatient();if(typeof complete!=='function')throw Error('Invalid AI unavailable');
    const revision=body.revision===true,config=validateCycle(body);
    const cycle=cycles().doc(config.month),previous=await cycle.get(),old=previous.exists?previous.data():null;
@@ -111,7 +115,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
    return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=patientCollection('finance').doc(body.id),p=await tx.get(r);if(!p.exists||p.data().status!=='pending'||p.data().synthetic!==true)throw Error('Invalid finance');tx.update(r,{status:'paid',paidAt:at()});audit(tx,'demo_finance_paid',{patientId});return {ok:true};});
   }
   const authorize=async()=>{await check();await requirePatient();return scope;};
-  if(body.action==='generate'){
+  if(body.action==='generate'){await ready();
    if(!kinds.has(body.kind)||typeof complete!=='function')throw Error('Invalid AI unavailable');
    let generalContext=null;if(body.generalId!==undefined){await requirePatient();if(!valid(body.generalId))throw Error('Invalid general plan');const g=await records().doc(body.generalId).get();if(!g.exists||g.data().kind!=='therapy'||g.data().origin!=='ai_approved'||g.data().synthetic!==true)throw Error('Invalid general plan');generalContext={id:body.generalId,text:JSON.stringify({summary:g.data().summary,suggestions:g.data().suggestions}),status:'finalized'};}
    const generate=createClinicalEngine({authorize,loadContext:async()=>{const r=await records().orderBy('createdAt','desc').limit(50).get();return {tenantId:uid,patientId,records:[...(generalContext?[generalContext]:[]),...r.docs.filter(x=>x.data().origin==='manual'&&x.data().synthetic===true&&[...Object.values(scenarios),...Object.values(assessmentScenarios)].includes(x.data().text)).map(x=>({id:x.id,text:x.data().text,status:'finalized'}))]};},complete,
@@ -119,7 +123,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
     saveDraft:async(_,draft)=>db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const ref=drafts().doc();const d={...draft,tenantId:uid,patientId,version:0,synthetic:true,createdAt:at()};tx.create(ref,d);audit(tx,'demo_ai_generated',{patientId,draftId:ref.id});return {id:ref.id,...d};}),audit:async()=>{}});
    return generate({actor:{uid},patientId,kind:body.kind});
   }
-  if(body.action==='review'){
+  if(body.action==='review'){if(body.decision==='approve')await ready();
    if(!valid(body.draftId))throw Error('Invalid draft');
    const review=createReviewService({authorize,transaction:fn=>db.runTransaction(async tx=>fn({
     assertPermission:async()=>{await check(tx);await requirePatient(tx);},

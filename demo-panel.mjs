@@ -64,7 +64,7 @@ export async function renderDemo(root,token,profile={}){
  }
  async function refresh(){if(activeAutosave){await activeAutosave.flush();activeAutosave.close();activeAutosave=null;}
   data=await api('dashboard');if(!data.patients.some(p=>p.id===current))current=data.patients[0]?.id||'';
-  formDrafts=current?(await api('form_drafts',{patientId:current})).forms:{};history=current?await api('history',{patientId:current}):{records:[],drafts:[]};extras=current?await api('extras',{patientId:current}):{cycles:[],documents:[],finance:[]};
+  if(current){const id=current;const [forms,records,additional]=await Promise.all([api('form_drafts',{patientId:id}),api('history',{patientId:id}),api('extras',{patientId:id})]);formDrafts=forms.forms;history=records;extras=additional;}else{formDrafts={};history={records:[],drafts:[]};extras={cycles:[],documents:[],finance:[]};}
   const brand=el('div',null,'workspace-brand');brand.append(el('strong','CUIDORA'),el('span','ÁREA DE TRABALHO'));nav.replaceChildren(brand);for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   const footer=el('div',null,'work-nav-footer');
   const support=el('a',null,'work-link work-support');support.href='https://wa.me/5527996542382?text='+encodeURIComponent('Olá! Preciso de suporte técnico da CUIDORA.');support.target='_blank';support.rel='noopener noreferrer';support.replaceChildren(navIcon('Suporte'),el('span','Suporte'));support.setAttribute('aria-label','Suporte técnico pelo WhatsApp');footer.append(support);

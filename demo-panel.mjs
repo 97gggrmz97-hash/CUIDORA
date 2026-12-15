@@ -53,7 +53,7 @@ export async function renderDemo(root,token){
  async function refresh(){
   data=await api('dashboard');if(!data.patients.some(p=>p.id===current))current=data.patients[0]?.id||'';
   history=current?await api('history',{patientId:current}):{records:[],drafts:[]};extras=current?await api('extras',{patientId:current}):{cycles:[],documents:[],finance:[]};
-  nav.replaceChildren(el('strong','ÁREA DE TRABALHO'));for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
+  const brand=el('div',null,'workspace-brand');brand.append(el('strong','CUIDORA'),el('span','ÁREA DE TRABALHO'));nav.replaceChildren(brand);for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   const footer=el('div',null,'work-nav-footer');
   const support=el('a',null,'work-link work-support');support.href='https://wa.me/5527996542382?text='+encodeURIComponent('Olá! Preciso de suporte técnico da CUIDORA.');support.target='_blank';support.rel='noopener noreferrer';support.replaceChildren(navIcon('Suporte'),el('span','Suporte'));support.setAttribute('aria-label','Suporte técnico pelo WhatsApp');footer.append(support);
   const exit=el('button',null,'work-link work-exit');exit.type='button';exit.replaceChildren(navIcon('Sair'),el('span','Sair'));exit.onclick=()=>{if(busy){status.textContent='Aguarde a conclusão da operação antes de sair.';return;}document.getElementById('logout').click();};footer.append(exit);nav.append(footer);
@@ -75,5 +75,5 @@ export async function renderDemo(root,token){
   if(tab==='Evolução')main.append(recordCard(),aiCard('progress'));
   if(tab==='Arquivos')main.append(documentsCard());
  }
- try{await refresh();}catch(e){main.replaceChildren(el('p',e.message),button('Tentar novamente',refresh));}
+ try{await refresh();}catch(e){shell.remove();throw e;}
 }

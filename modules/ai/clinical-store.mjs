@@ -56,12 +56,22 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     }
     if(matches.length!==1)throw Error(matches.length?'Forbidden: Bootstrap ambiguous membership':'Forbidden: Bootstrap missing document');
     const {candidate,member:staff}=matches[0];tenantId=candidate;
-    if(staff.data().role!=='clinic_admin')throw Error('Forbidden: Bootstrap invalid role');
+    if(typeof staff.data().role!=='string'||staff.data().role.trim()!=='clinic_admin')throw Error('Forbidden: Bootstrap invalid role');
     if(staff.data().active!==true)throw Error('Forbidden: Bootstrap inactive membership');
     const user=await auth.getUser(uid);
     if(user.disabled||user.emailVerified!==true||user.email!==claims.email)throw Error('Forbidden: Bootstrap identity mismatch');
     const existing=user.customClaims||{};
     if((existing.cuidora_tenant_id&&existing.cuidora_tenant_id!==tenantId)||(existing.cuidora_role&&existing.cuidora_role!=='clinic_admin'))throw Error('Forbidden: Bootstrap conflicting role');
+    if(!validId(tenantId))throw Error('Forbidden');
+    if(staff.data().role!=='clinic_admin'){
+      const memberRef=db.doc(`tenants/${tenantId}/staff/${uid}`);
+      await db.runTransaction(async tx=>{
+        const current=await tx.get(memberRef);
+        if(!current.exists||current.data().active!==true||typeof current.data().role!=='string'||current.data().role.trim()!=='clinic_admin')throw Error('Forbidden');
+        tx.update(memberRef,{role:'clinic_admin'});
+        tx.create(db.collection(`tenants/${tenantId}/audit`).doc(),{actorId:uid,action:'admin_role_whitespace_repaired',at:now().toISOString()});
+      });
+    }
     if(existing.cuidora_tenant_id!==tenantId||existing.cuidora_role!=='clinic_admin'){
       await auth.setCustomUserClaims(uid,{...existing,cuidora_tenant_id:tenantId,cuidora_role:'clinic_admin'});
       await db.collection(`tenants/${tenantId}/audit`).add({actorId:uid,action:'synthetic_admin_bootstrap',at:now().toISOString()});

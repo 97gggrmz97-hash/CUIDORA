@@ -52,7 +52,7 @@ export async function renderDemo(root,token){
  async function refresh(){
   data=await api('dashboard');if(!data.patients.some(p=>p.id===current))current=data.patients[0]?.id||'';
   history=current?await api('history',{patientId:current}):{records:[],drafts:[]};extras=current?await api('extras',{patientId:current}):{cycles:[],documents:[],finance:[]};
-  nav.replaceChildren(el('strong','ÁREA DE TRABALHO'));for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
+  nav.replaceChildren(el('strong','ÁREA DE TRABALHO'));for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   main.replaceChildren(el('p','DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status,el('h2',view));
   if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar ou abrir paciente',()=>go('Pacientes','Visão geral')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
   if(view==='Pacientes'){const c=card('Cadastro e seleção');patientPicker(c);main.append(c);}
@@ -66,8 +66,8 @@ export async function renderDemo(root,token){
   const strip=el('div',null,'work-tabs');for(const t of tabs)strip.append(button(t,()=>go('Pacientes',t),tab===t?'work-active':'secondary'));main.append(strip);
   if(tab==='Visão geral'){const c=card('Resumo do acompanhamento');c.append(el('p',history.records.length+' registros • '+history.drafts.filter(d=>d.status==='pending_review').length+' rascunhos aguardando revisão'));c.append(button('Abrir plano terapêutico',()=>go('Pacientes','Plano terapêutico')),button('Registrar avaliação',()=>go('Pacientes','Avaliações'),'secondary'));main.append(c);}
   if(tab==='Avaliações')main.append(recordCard(true));
-  if(tab==='Plano terapêutico'){main.append(el('p','O plano geral reúne o planejamento das sessões, as orientações domiciliares e a análise de evolução. Cada proposta é revisada separadamente.'));main.append(aiCard('therapy'),monthlyCard());for(const k of ['next_session','home','progress'])main.append(aiCard(k));}
-  if(tab==='Sessões'){const c=card('Atendimentos deste paciente');schedule(c);appointmentList(c,data.agenda.filter(a=>a.patientId===current));main.append(c,aiCard('next_session'));}
+  if(tab==='Plano terapêutico'){main.append(aiCard('therapy'));const c=card('Acompanhamento integrado');for(const t of ['Planejamento mensal','Sessões e evoluções','Plano domiciliar','Análise da evolução'])c.append(button(t,()=>go('Pacientes',t),'secondary'));main.append(c,monthlyCard());}if(tab==='Planejamento mensal')main.append(monthlyCard(),aiCard('next_session'));if(tab==='Plano domiciliar')main.append(aiCard('home'));if(tab==='Análise da evolução')main.append(aiCard('progress'));if(tab==='Financeiro individual')main.append(financeCard());
+  if(tab==='Sessões e evoluções'){const c=card('Atendimentos deste paciente');schedule(c);appointmentList(c,data.agenda.filter(a=>a.patientId===current));main.append(c,recordCard(),aiCard('next_session'),aiCard('progress'));}
   if(tab==='Evolução')main.append(recordCard(),aiCard('progress'));
   if(tab==='Arquivos')main.append(documentsCard());
  }

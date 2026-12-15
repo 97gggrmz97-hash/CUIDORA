@@ -12,6 +12,7 @@ export function fieldSpec(label){
  if(label==='Sono agitado ou tranquilo')return choice(['Não informado','Agitado','Tranquilo','Variável']);
  if(label.startsWith('Especialidade indicada'))return {type:'multi',options:['Audiologia','Voz','Motricidade orofacial','Linguagem']};
  if(binary.has(label))return choice(yn);
+ if(label==='Semanas de gestação ao nascer')return {type:'number',min:15,max:45,step:1,unit:'semanas'};
  if(label==='Peso ao nascer')return {type:'number',min:100,max:9000,step:1,unit:'gramas'};
  if(label==='Idade materna na concepção')return {type:'number',min:10,max:80,step:1,unit:'anos'};
  if(label==='Horas de sono')return {type:'number',min:0,max:24,step:.5,unit:'horas'};
@@ -24,3 +25,5 @@ export function fieldSpec(label){
  return {type:'textarea',example:'Informação fictícia para teste.'};
 }
 export function syntheticAnswer(label,value){const s=fieldSpec(label);if(value===''||value===null)return '';if(s.type==='select'){if(!s.options.includes(value))throw Error('Invalid anamnesis');return value;}if(s.type==='multi'){if(!Array.isArray(value)||value.some(v=>!s.options.includes(v)))throw Error('Invalid anamnesis');return [...new Set(value)];}if(s.type==='number'){const n=Number(value);if(!Number.isFinite(n)||n<s.min||n>s.max||Math.abs(n/s.step-Math.round(n/s.step))>1e-8)throw Error('Invalid anamnesis');return String(n);}if(s.type==='date'){if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)throw Error('Invalid anamnesis');return value;}if(value!==s.example)throw Error('Invalid anamnesis: use apenas o exemplo fictício indicado');return value;}
+
+export function familyDetail(value){if(value===''||value==null)return '';if(typeof value!=='string'||value.length>160||!/^((Mãe|Pai|Avó|Avô|Irmão|Irmã|Tio|Tia|Outro familiar) fictíci[oa]( — condição de exemplo)?|Informação fictícia para teste\.)$/.test(value))throw Error('Invalid family detail');return value;}

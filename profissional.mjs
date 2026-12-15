@@ -7,7 +7,7 @@ async function api(action,data={}){
  if(!idToken)throw Error('Sessão encerrada');
  const response=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},body:JSON.stringify({action,...data}),cache:'no-store',credentials:'omit'});
  const payload=await response.json().catch(()=>({error:'Resposta inválida'}));
- if(!response.ok)throw Error(payload.error||'Falha de comunicação ('+response.status+')');
+ if(!response.ok){const msg=typeof payload.error==='string'?payload.error:response.status===503?'Servidor clínico indisponível: verifique a configuração Firebase.':'Falha de comunicação (HTTP '+response.status+')';const err=Error(msg);err.status=response.status;throw err;}
  return payload.result;
 }
 async function withFeedback(task){try{message('Processando…');await task();message('Operação concluída.')}catch(e){message('Não foi possível concluir: '+e.message)}}
@@ -49,7 +49,7 @@ $('login').addEventListener('submit',e=>{e.preventDefault();void withFeedback(as
  const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value,password,returnSecureToken:true}),cache:'no-store'});
  if(!response.ok)throw Error('Credenciais não autorizadas');
  const session=await response.json();idToken=session.idToken;
- try{await api('patients')}catch(e){if(e.message!=='Acesso negado')throw e;const account=await firebaseAuth('lookup',{idToken});if(account.users?.[0]?.emailVerified!==true){await firebaseAuth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken});idToken=null;throw Error('Confirme o e-mail enviado e entre novamente.');}await api('bootstrap_test_admin');const fresh=await firebaseAuth('signInWithPassword',{email:$('email').value,password,returnSecureToken:true});idToken=fresh.idToken;}
+ try{await api('patients')}catch(e){if(e.status!==403)throw e;const account=await firebaseAuth('lookup',{idToken});if(account.users?.[0]?.emailVerified!==true){await firebaseAuth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken});idToken=null;throw Error('Confirme o e-mail enviado e entre novamente.');}await api('bootstrap_test_admin');const fresh=await firebaseAuth('signInWithPassword',{email:$('email').value,password,returnSecureToken:true});idToken=fresh.idToken;}
  await patients();$('login-panel').hidden=true;$('workspace').hidden=false;
 })});
 $('logout').addEventListener('click',()=>{idToken=null;selectedId=null;$('workspace').hidden=true;$('login-panel').hidden=false;$('records').replaceChildren();$('drafts').replaceChildren();message('Sessão local encerrada.');});

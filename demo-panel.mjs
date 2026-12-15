@@ -1,4 +1,5 @@
-export async function renderDemo(root,token){
+import {renderPatientPanel} from '/patient-panel.mjs';
+export async function renderDemo(root,token,profile={}){
  const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
  const shell=el('section',null,'work-shell'),nav=el('nav',null,'work-nav'),main=el('div',null,'work-main'),status=el('p',null,'work-status');status.setAttribute('role','status');
  const toggle=el('button','☰ Menu','secondary work-toggle');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));};
@@ -57,8 +58,9 @@ export async function renderDemo(root,token){
   const footer=el('div',null,'work-nav-footer');
   const support=el('a',null,'work-link work-support');support.href='https://wa.me/5527996542382?text='+encodeURIComponent('Olá! Preciso de suporte técnico da CUIDORA.');support.target='_blank';support.rel='noopener noreferrer';support.replaceChildren(navIcon('Suporte'),el('span','Suporte'));support.setAttribute('aria-label','Suporte técnico pelo WhatsApp');footer.append(support);
   const exit=el('button',null,'work-link work-exit');exit.type='button';exit.replaceChildren(navIcon('Sair'),el('span','Sair'));exit.onclick=()=>{if(busy){status.textContent='Aguarde a conclusão da operação antes de sair.';return;}document.getElementById('logout').click();};footer.append(exit);nav.append(footer);
-  main.replaceChildren(el('p','DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status);const heading=el('div',null,'work-module-heading');heading.append(el('h2',view==='Início'?'Área de trabalho':view));if(view!=='Início'){const back=button('Voltar',()=>go('Início'),'secondary work-return');back.replaceChildren(navIcon('Voltar'),el('span','Voltar'));back.setAttribute('aria-label','Voltar à área de trabalho inicial');back.title='Voltar à área de trabalho';heading.append(back);}main.append(heading);
+  main.replaceChildren(el('p',profile.clinicalEnabled===true&&view==='Pacientes'?'PRONTUÁRIO DEFINITIVO • acesso autorizado':'DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status);const heading=el('div',null,'work-module-heading');heading.append(el('h2',view==='Início'?'Área de trabalho':view));if(view!=='Início'){const back=button('Voltar',()=>go('Início'),'secondary work-return');back.replaceChildren(navIcon('Voltar'),el('span','Voltar'));back.setAttribute('aria-label','Voltar à área de trabalho inicial');back.title='Voltar à área de trabalho';heading.append(back);}main.append(heading);
   if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar ou abrir paciente',()=>go('Pacientes','Visão geral')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
+  if(view==='Pacientes'&&profile.clinicalEnabled===true){await renderPatientPanel(main.appendChild(el('div')),token);return;}
   if(view==='Pacientes'&&!patientOpen){const c=card('Cadastro e seleção');patientPicker(c);main.append(c);return;}
   
   if(view==='Indicadores'){main.append(el('p',data.patients.length+' pacientes fictícios • '+data.agenda.length+' agendamentos de demonstração'));return;}

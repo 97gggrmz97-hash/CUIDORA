@@ -7,7 +7,7 @@ export function management({auth,db,ownerUid,now=()=>new Date()}){
  const app=db.doc('productionProfessionalApplications/'+c.uid);
  if(body.action==='my_profile'){
   const a=await app.get();if(!a.exists||a.data().email!==user.email)throw Error('Forbidden');
-  const p=a.data();return {status:p.status,displayName:p.displayName,profession:p.profession,council:p.council,registration:p.registration,region:p.region,locations:p.locations,areas:p.areas,clinicalEnabled:false};
+  const p=a.data();const w=await db.doc('productionProfessionalWorkspaces/'+c.uid).get();return {status:p.status,displayName:p.displayName,profession:p.profession,council:p.council,registration:p.registration,region:p.region,locations:p.locations,areas:p.areas,clinicalEnabled:process.env.CUIDORA_REAL_CLINICAL_ENABLED==='true'&&w.exists&&w.data().ownerUid===c.uid&&w.data().environment==='production'&&w.data().clinicalEnabled===true};
  }
  if(!valid(ownerUid)||c.uid!==ownerUid)throw Error('Forbidden');
  if(body.action==='list'){

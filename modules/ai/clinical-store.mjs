@@ -58,18 +58,21 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     const {candidate,member:staff}=matches[0];tenantId=candidate;
     const explicitlyProvisioned=validId(bootstrapAdminUid)&&uid===bootstrapAdminUid;
     if(!explicitlyProvisioned&&(typeof staff.data().role!=='string'||staff.data().role.trim()!=='clinic_admin'))throw Error('Forbidden: Bootstrap invalid role');
-    if(staff.data().active!==true)throw Error('Forbidden: Bootstrap inactive membership');
+    const memberData=staff.data();
+    // Owner-approved recovery of a malformed test record only. Explicit suspension always wins.
+    const recoverableActive=value=>value===true||(explicitlyProvisioned&&(value===undefined||value==='true'));
+    if(!recoverableActive(memberData.active))throw Error('Forbidden: Bootstrap inactive membership');
     const user=await auth.getUser(uid);
     if(user.disabled||user.emailVerified!==true||user.email!==claims.email)throw Error('Forbidden: Bootstrap identity mismatch');
     const existing=user.customClaims||{};
     if((existing.cuidora_tenant_id&&existing.cuidora_tenant_id!==tenantId)||(existing.cuidora_role&&existing.cuidora_role!=='clinic_admin'))throw Error('Forbidden: Bootstrap conflicting role');
     if(!validId(tenantId))throw Error('Forbidden');
-    if(staff.data().role!=='clinic_admin'){
+    if(memberData.role!=='clinic_admin'||memberData.active!==true){
       const memberRef=db.doc(`tenants/${tenantId}/staff/${uid}`);
       await db.runTransaction(async tx=>{
         const current=await tx.get(memberRef);
-        if(!current.exists||current.data().active!==true||current.data().role!==staff.data().role||(!explicitlyProvisioned&&(typeof current.data().role!=='string'||current.data().role.trim()!=='clinic_admin')))throw Error('Forbidden');
-        tx.update(memberRef,{role:'clinic_admin'});
+        if(!current.exists||!recoverableActive(current.data().active)||current.data().active!==memberData.active||current.data().role!==memberData.role||(!explicitlyProvisioned&&(typeof current.data().role!=='string'||current.data().role.trim()!=='clinic_admin')))throw Error('Forbidden');
+        tx.update(memberRef,{role:'clinic_admin',active:true});
         tx.create(db.collection(`tenants/${tenantId}/audit`).doc(),{actorId:uid,action:explicitlyProvisioned?'owner_authorized_test_admin_repair':'admin_role_whitespace_repaired',at:now().toISOString()});
       });
     }

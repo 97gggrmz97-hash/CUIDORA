@@ -107,3 +107,6 @@ test('patient AI must be explicitly enabled with authorization reference',async(
  await ctx.service.store.configurePatient(ctx.actors.admin,'p2',{aiEnabled:true,authorizationReference:'autorizacao-ficticia'});
  const scope=await ctx.service.store.authorize(ctx.actors.admin,'p2','clinical_ai');assert.equal(scope.patientId,'p2');
 });
+
+test('revoked authorization blocks pending draft persistence',async()=>{const ctx=setup();const scope=await ctx.service.store.authorize(ctx.actors.alice,'p1','clinical_ai');await ctx.db.doc('tenants/tenant_a/patients/p1').update({aiEnabled:false});await assert.rejects(ctx.service.store.saveDraft(scope,{kind:'therapy',status:'pending_review',summary:'Fictício'}),/Forbidden/);assert.equal([...ctx.db.map.keys()].filter(k=>k.includes('/aiDrafts/')).length,0);});
+test('revoked permission blocks approval',async()=>{const ctx=setup();await ctx.service.store.addRecord(ctx.actors.alice,'p1','Nota fictícia','Resumo fictício');const draft=await ctx.service.generate({actor:ctx.actors.alice,patientId:'p1',kind:'therapy'});await ctx.db.doc('tenants/tenant_a/patients/p1').update({aiEnabled:false});await assert.rejects(ctx.service.review({actor:ctx.actors.alice,patientId:'p1',draftId:draft.id,version:0,decision:'approve'}),/Forbidden/);assert.equal((await ctx.service.store.listRecords(ctx.actors.alice,'p1')).length,1);});

@@ -120,7 +120,12 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     if(!KINDS.has(draft.kind)||draft.status!=='pending_review')throw Error('Invalid draft');
     const ref=patientRef(scope).collection('aiDrafts').doc();
     const obj={...draft,tenantId:scope.tenantId,patientId:scope.patientId,authorId:scope.actorId,version:0,createdAt:now().toISOString()};
-    await ref.create(obj);
+    await db.runTransaction(async tx=>{
+      const staff=await tx.get(db.doc(`tenants/${scope.tenantId}/staff/${scope.actorId}`));
+      const patient=await tx.get(patientRef(scope));
+      if(!staff.exists||staff.data().active!==true||staff.data().role!==scope.role||!patient.exists||patient.data().active===false||patient.data().aiEnabled!==true||!clinicianAllowed(staff.data(),patient.data(),scope.actorId))throw Error('Forbidden');
+      tx.create(ref,obj);
+    });
     return {id:ref.id,...obj};
   }
   async function audit(scope,item) {
@@ -138,7 +143,7 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
           // Re-check permissions inside the transaction, not only before it.
           const staff=await firestoreTx.get(db.doc(`tenants/${scope.tenantId}/staff/${scope.actorId}`));
           const patient=await firestoreTx.get(patientRef(scope));
-          if(!staff.exists || staff.data().active!==true || staff.data().role!==scope.role || !patient.exists || patient.data().active===false || !clinicianAllowed(staff.data(),patient.data(),scope.actorId))throw Error('Forbidden');
+          if(!staff.exists || staff.data().active!==true || staff.data().role!==scope.role || !patient.exists || patient.data().active===false || patient.data().aiEnabled!==true || !clinicianAllowed(staff.data(),patient.data(),scope.actorId))throw Error('Forbidden');
         },
         async getDraft(scope,id){
           if(!validId(id))throw Error('Invalid draft ID');
@@ -149,7 +154,7 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
           if(!KINDS.has(item.kind))throw Error('Invalid kind');
           // Do not let AI source records become instructions. Only approved content persists.
           const record=patientRef(scope).collection('records').doc();
-          firestoreTx.create(record,{...item,text:JSON.stringify({summary:item.summary,suggestions:item.suggestions,limitations:item.limitations}),aiSummary:JSON.stringify({summary:item.summary,suggestions:item.suggestions,limitations:item.limitations}),origin:'ai_approved',createdAt:now().toISOString()});
+          firestoreTx.create(record,{...item,text:JSON.stringify({summary:item.summary,suggestions:item.suggestions,limitations:item.limitations}),aiSummary:null,origin:'ai_approved',createdAt:now().toISOString()});
         },
         async updateDraft(scope,id,patch){ firestoreTx.update(patientRef(scope).collection('aiDrafts').doc(id),{...patch,reviewedAt:now().toISOString()}); },
         async audit(scope,item){ const ref=db.collection(`tenants/${scope.tenantId}/audit`).doc();firestoreTx.create(ref,{...item,actorId:scope.actorId,patientId:scope.patientId,at:now().toISOString()}); }

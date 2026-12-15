@@ -72,7 +72,7 @@ export function demoService({auth,db,complete,now=()=>new Date()}){
   }
   if(body.action==='protocol_result'){
    if(!Object.hasOwn(protocols,body.protocol))throw Error('Invalid protocol');const performance=metrics(body);await requirePatient();
-   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const r=records().doc();tx.create(r,{text:'Registro quantitativo fictício — '+protocols[body.protocol]+'; não representa aplicação ou escore normativo do instrumento.',protocol:body.protocol,performance,recordType:'protocol_result',status:'finalized',origin:'manual',synthetic:true,createdAt:at()});audit(tx,'protocol_result',{patientId,recordId:r.id});return {id:r.id};});
+   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const counter=patientCollection('counters').doc('evaluations'),prev=await tx.get(counter),number=(prev.exists?prev.data().last:0)+1;if(!Number.isSafeInteger(number)||number<1)throw Error('Invalid sequence');const r=records().doc(),createdAt=at();tx.set(counter,{last:number});tx.create(r,{evaluationNumber:number,text:'Registro quantitativo fictício — '+protocols[body.protocol]+'; não representa aplicação ou escore normativo do instrumento.',protocol:body.protocol,performance,recordType:'protocol_result',status:'finalized',origin:'manual',synthetic:true,createdAt,authorUid:uid});audit(tx,'protocol_result',{patientId,recordId:r.id,evaluationNumber:number});return {id:r.id,evaluationNumber:number,createdAt};});
   }
   if(body.action==='home_generate'){
    await ready();if(typeof complete!=='function'||!valid(body.recordId)||!valid(body.generalId))throw Error('Invalid prerequisites');

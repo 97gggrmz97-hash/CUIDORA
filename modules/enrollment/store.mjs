@@ -2,7 +2,19 @@ const professions={Fonoaudiologia:'CRFA',Medicina:'CRM',Psicologia:'CRP',Fisiote
 const states='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
 const uidValid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 function field(p,k,max){if(typeof p[k]!=='string'||!p[k].trim()||p[k].trim().length>max)throw Error('Invalid profile');return p[k].trim();}
-export function profile(p){const displayName=field(p,'displayName',120),profession=field(p,'profession',60),council=field(p,'council',20).toUpperCase(),registration=field(p,'registration',40).toUpperCase(),state=field(p,'state',2).toUpperCase(),city=field(p,'city',100),specialty=field(p,'specialty',120);if(!Object.hasOwn(professions,profession)||professions[profession]!==council||!states.includes(state)||!/^[-A-Z0-9./ ]{2,40}$/.test(registration)||p.acknowledged!==true)throw Error('Invalid profile');return {displayName,profession,council,registration,state,city,specialty};}
+export function profile(p){
+ const displayName=field(p,'displayName',120),profession=field(p,'profession',60),council=field(p,'council',20).toUpperCase(),registration=field(p,'registration',40).toUpperCase(),region=field(p,'region',40),state=field(p,'state',2).toUpperCase();
+ if(!Object.hasOwn(professions,profession)||professions[profession]!==council)throw Error('Invalid council');
+ if(!/^[0-9A-Z./ -]{2,40}$/.test(registration)||!/[0-9]/.test(registration))throw Error('Invalid registration');
+ if(!states.includes(state))throw Error('Invalid registration state');
+ if(!Array.isArray(p.locations)||!p.locations.length||p.locations.length>20)throw Error('Invalid locations');
+ const locations=p.locations.map(l=>{if(!l||typeof l!=='object')throw Error('Invalid locations');const city=field(l,'city',100),state=field(l,'state',2).toUpperCase();if(!states.includes(state))throw Error('Invalid locations');return {city,state};});
+ if(!Array.isArray(p.areas)||!p.areas.length||p.areas.length>30||p.areas.some(a=>typeof a!=='string'||!a.trim()||a.trim().length>160))throw Error('Invalid areas');
+ const areas=[...new Set(p.areas.map(a=>a.trim()))];
+ const specialty=typeof p.specialty==='string'?p.specialty.trim():'';
+ if(specialty.length>160||p.acknowledged!==true)throw Error('Invalid profile');
+ return {displayName,profession,council,registration,region,state,locations,areas,specialty,schemaVersion:2};
+}
 export function enrollment({auth,db,now=()=>new Date()}){
  return async function submit(token,body){
  if(typeof token!=='string'||token.length>5000)throw Error('Unauthorized');

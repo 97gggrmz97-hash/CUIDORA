@@ -5,6 +5,8 @@ export async function renderDemo(root,token){
  shell.append(toggle,nav,main);root.append(shell);let current='',view='Início',tab='Visão geral',data,history,extras,busy=false;
  const labels={therapy:'Plano terapêutico geral',next_session:'Planejamento das próximas sessões',home:'Plano domiciliar',progress:'Análise da evolução clínica'};
  const menus=['Início','Agenda','Pacientes','Financeiro','Indicadores','Configurações'];
+ const navPaths={"Início":"M3 10l9-7 9 7v10H3z M9 20v-7h6v7","Agenda":"M4 6h16v15H4z M4 10h16 M8 3v6 M16 3v6","Pacientes":"M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M14 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 8 M20 21v-2a4 4 0 0 0-3-4","Financeiro":"M3 5h18v14H3z M3 9h18 M16 15h2","Indicadores":"M3 3v18h18 M7 16v-5 M12 16V7 M17 16v-9","Configurações":"M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4"};
+ function navIcon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','nav-icon');svg.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',navPaths[name]||'M4 4h16v16H4z');svg.append(p);return svg;}
  const tabs=['Visão geral','Avaliações','Plano terapêutico','Planejamento mensal','Sessões e evoluções','Plano domiciliar','Análise da evolução','Arquivos','Financeiro individual'];
  const select=options=>{const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}return s;};
  async function api(action,params={}){const r=await fetch('/api/professional-demo',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action,...params}),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
@@ -42,7 +44,7 @@ export async function renderDemo(root,token){
  function financeCard(){const c=card('Financeiro do paciente'),id=current;const money=el('input');money.type='number';money.min='0.01';money.max='10000';money.step='0.01';money.placeholder='Valor fictício em R
   data=await api('dashboard');if(!data.patients.some(p=>p.id===current))current=data.patients[0]?.id||'';
   history=current?await api('history',{patientId:current}):{records:[],drafts:[]};extras=current?await api('extras',{patientId:current}):{cycles:[],documents:[],finance:[]};
-  nav.replaceChildren(el('strong','ÁREA DE TRABALHO'));for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
+  nav.replaceChildren(el('strong','ÁREA DE TRABALHO'));for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   main.replaceChildren(el('p','DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status,el('h2',view));
   if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar ou abrir paciente',()=>go('Pacientes','Visão geral')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
   if(view==='Pacientes'){const c=card('Cadastro e seleção');patientPicker(c);main.append(c);}

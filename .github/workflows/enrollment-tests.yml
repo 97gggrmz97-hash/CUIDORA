@@ -13,4 +13,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --test modules/enrollment/*.test.mjs
-      - run: node --check cadastro.mjs && node --check api/professional-enrollment.js
+      - run: node --check cadastro.mjs && node --check api/professional-enrollment.js && node --check demo-panel.mjs && node --check api/professional-demo.js

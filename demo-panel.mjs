@@ -4,8 +4,8 @@ export async function renderDemo(root,token){
  const toggle=el('button','☰ Menu','secondary work-toggle');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));};
  shell.append(toggle,nav,main);root.append(shell);let current='',view='Início',tab='Visão geral',data,history,extras,busy=false;
  const labels={therapy:'Plano terapêutico geral',next_session:'Planejamento das próximas sessões',home:'Plano domiciliar',progress:'Análise da evolução clínica'};
- const menus=['Início','Agenda','Pacientes','Avaliações','Evoluções','Planos terapêuticos','Assistente IA','Documentos','Financeiro','Indicadores','Configurações'];
- const tabs=['Visão geral','Avaliações','Plano terapêutico','Sessões','Evolução','Arquivos'];
+ const menus=['Início','Agenda','Pacientes','Financeiro','Indicadores','Configurações'];
+ const tabs=['Visão geral','Avaliações','Plano terapêutico','Planejamento mensal','Sessões e evoluções','Plano domiciliar','Análise da evolução','Arquivos','Financeiro individual'];
  const select=options=>{const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}return s;};
  async function api(action,params={}){const r=await fetch('/api/professional-demo',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action,...params}),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
  const button=(text,fn,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{status.textContent='Processando…';await fn();status.textContent='Concluído.';}catch(e){status.textContent=e.message;}finally{busy=false;b.disabled=false;}};return b;};
@@ -56,8 +56,8 @@ export async function renderDemo(root,token){
   const strip=el('div',null,'work-tabs');for(const t of tabs)strip.append(button(t,()=>go('Pacientes',t),tab===t?'work-active':'secondary'));main.append(strip);
   if(tab==='Visão geral'){const c=card('Resumo do acompanhamento');c.append(el('p',history.records.length+' registros • '+history.drafts.filter(d=>d.status==='pending_review').length+' rascunhos aguardando revisão'));c.append(button('Abrir plano terapêutico',()=>go('Pacientes','Plano terapêutico')),button('Registrar avaliação',()=>go('Pacientes','Avaliações'),'secondary'));main.append(c);}
   if(tab==='Avaliações')main.append(recordCard(true));
-  if(tab==='Plano terapêutico'){main.append(el('p','O plano geral reúne o planejamento das sessões, as orientações domiciliares e a análise de evolução. Cada proposta é revisada separadamente.'));main.append(aiCard('therapy'),monthlyCard());for(const k of ['next_session','home','progress'])main.append(aiCard(k));}
-  if(tab==='Sessões'){const c=card('Atendimentos deste paciente');schedule(c);appointmentList(c,data.agenda.filter(a=>a.patientId===current));main.append(c,aiCard('next_session'));}
+  if(tab==='Plano terapêutico'){main.append(aiCard('therapy'));const c=card('Acompanhamento integrado');for(const t of ['Planejamento mensal','Sessões e evoluções','Plano domiciliar','Análise da evolução'])c.append(button(t,()=>go('Pacientes',t),'secondary'));main.append(c,monthlyCard());}if(tab==='Planejamento mensal')main.append(monthlyCard(),aiCard('next_session'));if(tab==='Plano domiciliar')main.append(aiCard('home'));if(tab==='Análise da evolução')main.append(aiCard('progress'));if(tab==='Financeiro individual')main.append(financeCard());
+  if(tab==='Sessões e evoluções'){const c=card('Atendimentos deste paciente');schedule(c);appointmentList(c,data.agenda.filter(a=>a.patientId===current));main.append(c,recordCard(),aiCard('next_session'),aiCard('progress'));}
   if(tab==='Evolução')main.append(recordCard(),aiCard('progress'));
   if(tab==='Arquivos')main.append(documentsCard());
  }

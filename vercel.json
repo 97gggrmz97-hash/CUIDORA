@@ -1,7 +1,7 @@
 {
   "headers": [
     {
-      "source": "/cadastro.html",
+      "source": "/(cadastro|gestao-profissionais|painel-profissional).html",
       "headers": [
         {
           "key": "Cache-Control",
@@ -26,7 +26,7 @@
       ]
     },
     {
-      "source": "/((?!mapa-es\\.html$|cadastro\\.html$).*)",
+      "source": "/((?!mapa-es\\.html$|cadastro\\.html$|gestao-profissionais\\.html$|painel-profissional\\.html$).*)",
       "headers": [
         {
           "key": "X-Content-Type-Options",

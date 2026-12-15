@@ -1,3 +1,4 @@
+import {management} from '../modules/enrollment/management.mjs';
 import {enrollment} from '../modules/enrollment/store.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
@@ -11,6 +12,8 @@ export default async function handler(req,res){
  const config=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');if(config.project_id!=='cuidora-99c77')throw Error('Configuration');
  const {initializeApp,getApps,cert}=await import('firebase-admin/app');const {getAuth}=await import('firebase-admin/auth');const {getFirestore}=await import('firebase-admin/firestore');
  const app=getApps().find(a=>a.name==='cuidora-enrollment')||initializeApp({credential:cert(config),projectId:config.project_id},'cuidora-enrollment');
- return res.status(200).json(await enrollment({auth:getAuth(app),db:getFirestore(app)})(token,body));
- }catch(e){const m=e.message;return res.status(m==='Unauthorized'?401:m==='Verify email'||m==='Forbidden'?403:m.startsWith('Invalid ')?422:503).json({error:m==='Verify email'?'Confirme seu e-mail antes de enviar':m==='Forbidden'?'Conta não elegível para novo cadastro':m==='Invalid council'?'Confira o conselho correspondente à profissão':m==='Invalid registration'?'Informe o número do registro sem o nome do conselho ou da região':m==='Invalid registration state'?'Selecione a UF do registro':m==='Invalid locations'?'Informe pelo menos uma cidade e seu estado':m==='Invalid areas'?'Selecione ou descreva pelo menos uma área de atuação':m==='Invalid profile'?'Confira os campos obrigatórios do cadastro':m==='Unauthorized'?'Sessão inválida':'Cadastro temporariamente indisponível'});}
+ const deps={auth:getAuth(app),db:getFirestore(app)};
+ const execute=['my_profile','list','approve'].includes(body.action)?management({...deps,ownerUid:process.env.CUIDORA_PRODUCTION_OWNER_UID}):enrollment(deps);
+ return res.status(200).json(await execute(token,body));
+ }catch(e){const m=e.message;return res.status(m==='Unauthorized'?401:m==='Verify email'||m==='Forbidden'?403:m.startsWith('Invalid ')?422:503).json({error:m==='Verify email'?'Confirme seu e-mail antes de enviar':m==='Forbidden'?'Acesso não autorizado para esta operação':m==='Invalid action'?'Operação inválida ou cadastro já analisado':m==='Invalid duplicate'?'Registro profissional já vinculado':m==='Invalid council'?'Confira o conselho correspondente à profissão':m==='Invalid registration'?'Informe o número do registro sem o nome do conselho ou da região':m==='Invalid registration state'?'Selecione a UF do registro':m==='Invalid locations'?'Informe pelo menos uma cidade e seu estado':m==='Invalid areas'?'Selecione ou descreva pelo menos uma área de atuação':m==='Invalid profile'?'Confira os campos obrigatórios do cadastro':m==='Unauthorized'?'Sessão inválida':'Cadastro temporariamente indisponível'});}
 }

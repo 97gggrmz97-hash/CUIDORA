@@ -20,11 +20,13 @@ async function patients(){
 async function details(){
  $('records').replaceChildren();$('drafts').replaceChildren();
  if(!selectedId)return;
- const [records,drafts]=await Promise.all([api('records',{patientId:selectedId}),api('drafts',{patientId:selectedId})]);
+ const patientId=selectedId;const session=idToken;
+ const [records,drafts]=await Promise.all([api('records',{patientId}),api('drafts',{patientId})]);
+ if(selectedId!==patientId||idToken!==session)return;
  for(const r of records){const li=element('li',r.text||r.summary||'(sem conteúdo)');li.prepend(element('div',r.origin==='ai_approved'?'Plano aprovado por profissional':'Evolução registrada','muted'));$('records').append(li)}
- for(const draft of drafts)renderDraft(draft);
+ for(const draft of drafts)renderDraft(draft,patientId);
 }
-function renderDraft(d){
+function renderDraft(d,patientId){
  const root=element('article',null,'draft');
  root.append(element('div',d.kind+' • '+d.status,'tag'));
  const summary=element('textarea');summary.value=d.summary||'';summary.rows=4;summary.disabled=d.status!=='pending_review';summary.setAttribute('aria-label','Resumo da proposta');
@@ -36,7 +38,7 @@ function renderDraft(d){
   const approve=element('button','Aprovar e registrar');const discard=element('button','Descartar','secondary');
   const send=async decision=>withFeedback(async()=>{
    const edited=decision==='approve'?{summary:summary.value,suggestions:suggestions.value.split('\n').map(s=>s.trim()).filter(Boolean),limitations:limitations.value.split('\n').map(s=>s.trim()).filter(Boolean)}:undefined;
-   await api('review',{patientId:selectedId,draftId:d.id,version:d.version,decision,edited});await details();
+   await api('review',{patientId,draftId:d.id,version:d.version,decision,edited});await details();
   });
   approve.addEventListener('click',()=>send('approve'));discard.addEventListener('click',()=>send('discard'));bar.append(approve,discard);root.append(bar);
  }
@@ -56,3 +58,23 @@ $('create-patient').addEventListener('submit',e=>{e.preventDefault();void withFe
 $('configure').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');const uids=$('uids').value.split(',').map(s=>s.trim()).filter(Boolean);await api('patient_configure',{patientId:selectedId,professionalUids:uids,aiEnabled:$('enable-ai').checked,authorizationReference:$('authorization-ref').value});await details()})});
 $('add-record').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('record_add',{patientId:selectedId,text:$('record-text').value,aiSummary:$('record-summary').value});$('record-text').value='';$('record-summary').value='';await details()})});
 $('generate').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('generate',{patientId:selectedId,kind:$('kind').value});await details()})});
+
+async function firebaseAuth(action,body){
+ const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:'+action+'?key='+encodeURIComponent(apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',credentials:'omit'});
+ if(!r.ok)throw Error('Operação de autenticação não autorizada');
+ return r.json();
+}
+$('register').addEventListener('submit',e=>{e.preventDefault();void (async()=>{try{
+ const password=$('reg-password').value;$('reg-password').value='';
+ const session=await firebaseAuth('signUp',{email:$('reg-email').value,password,returnSecureToken:true});
+ await firebaseAuth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken:session.idToken});
+ message('Conta criada. Confirme o e-mail e depois solicite acesso.');
+ }catch(e){message(e.message)}})()});
+$('reg-request').addEventListener('click',()=>void (async()=>{try{
+ if(!$('register').reportValidity())return;
+ const password=$('reg-password').value;$('reg-password').value='';
+ const session=await firebaseAuth('signInWithPassword',{email:$('reg-email').value,password,returnSecureToken:true});
+ const r=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.idToken},body:JSON.stringify({action:'register_professional',displayName:$('reg-name').value,professionalRegistration:$('reg-license').value}),cache:'no-store'});
+ if(!r.ok)throw Error('Solicitação não aceita. Confirme o e-mail ou consulte o administrador.');
+ message('Solicitação registrada. Aguarda aprovação administrativa.');
+ }catch(e){message(e.message)}})());

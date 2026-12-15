@@ -25,9 +25,22 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
   if (typeof auth?.verifyIdToken !== 'function' || typeof db?.doc !== 'function' || typeof db?.runTransaction !== 'function') throw new Error('Trusted Firestore adapter missing');
   const patientsCollection = (tenant) => db.collection(`tenants/${tenant}/patients`);
   const patientRef = (scope) => db.doc(patientPath(scope.tenantId, scope.patientId));
+  async function requestRegistration(token, {displayName,professionalRegistration}) {
+    if(typeof token!=='string'||token.length<15||token.length>5000)throw Error('Unauthorized');
+    let claims;try{claims=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
+    if(!validId(claims.uid)||claims.email_verified!==true)throw Error('Forbidden');
+    const name=sanitizeText(displayName,120), registration=sanitizeText(professionalRegistration,80);
+    const ref=db.doc('professionalApplications/'+claims.uid);
+    await db.runTransaction(async tx=>{
+      const existing=await tx.get(ref);
+      if(existing.exists)throw Error('Invalid application already exists');
+      tx.create(ref,{uid:claims.uid,displayName:name,professionalRegistration:registration,status:'pending',createdAt:now().toISOString()});
+    });
+    return {status:'pending'};
+  }
   async function authenticate(token) {
     if (typeof token !== 'string' || token.length < 15 || token.length > 5000) throw new Error('Unauthorized');
-    const claims = await auth.verifyIdToken(token, true);
+    let claims;try{claims=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
     const uid = claims.uid; const tenantId = claims.cuidora_tenant_id;
     if (!validId(uid) || !validId(tenantId) || claims.cuidora_role !== 'professional' && claims.cuidora_role !== 'clinic_admin') throw new Error('Forbidden');
     const staffDoc = await db.doc(`tenants/${tenantId}/staff/${uid}`).get();
@@ -132,7 +145,8 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     await db.collection(`tenants/${scope.tenantId}/audit`).add({...item,actorId:scope.actorId,patientId:scope.patientId,at:now().toISOString()});
   }
   async function listDrafts(actor,patientId) {
-    const scope=await authorize(actor,patientId,'clinical_ai_review');
+    const scope=await authorize(actor,patientId,'clinical_record');
+    const patient=await patientRef(scope).get();if(patient.data()?.aiEnabled!==true)return [];
     const snap=await patientRef(scope).collection('aiDrafts').orderBy('createdAt','desc').limit(30).get();
     return snap.docs.map(d=>({id:d.id,...d.data()}));
   }
@@ -162,6 +176,6 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
       return callback(tx);
     });
   }
-  return { authenticate, authorize, listPatients, createPatient, configurePatient, addRecord, listRecords, loadContext, saveDraft, consumeQuota, audit, listDrafts, transaction };
+  return { requestRegistration, authenticate, authorize, listPatients, createPatient, configurePatient, addRecord, listRecords, loadContext, saveDraft, consumeQuota, audit, listDrafts, transaction };
 }
 export { patientPath };

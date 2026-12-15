@@ -11,6 +11,7 @@
 <section id="login-panel" class="panel">
 <h1>Entrar na área profissional</h1><p>Utilize somente a conta de teste autorizada. Dados reais de pacientes estão proibidos nesta homologação.</p>
 <form id="login"><label>E-mail<input id="email" type="email" autocomplete="username" required></label><label>Senha<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">Entrar</button></form>
+<details><summary>Solicitar cadastro profissional</summary><p>Use apenas uma conta de teste. Confirme o e-mail antes de solicitar acesso. O cadastro não libera prontuários automaticamente.</p><form id="register"><label>Nome fictício<input id="reg-name" required maxlength="120"></label><label>Registro profissional fictício<input id="reg-license" required maxlength="80"></label><label>E-mail de teste<input id="reg-email" type="email" required></label><label>Senha<input id="reg-password" type="password" autocomplete="new-password" minlength="12" required></label><button type="submit" id="reg-create">Criar conta e enviar confirmação</button><button type="button" id="reg-request" class="secondary">Já confirmei o e-mail: solicitar acesso</button></form></details>
 </section>
 <section id="workspace" hidden>
 <div class="row"><h1>Prontuário e IA clínica</h1><button type="button" id="logout" class="secondary">Sair</button></div>

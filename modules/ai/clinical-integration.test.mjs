@@ -110,3 +110,22 @@ test('patient AI must be explicitly enabled with authorization reference',async(
 
 test('revoked authorization blocks pending draft persistence',async()=>{const ctx=setup();const scope=await ctx.service.store.authorize(ctx.actors.alice,'p1','clinical_ai');await ctx.db.doc('tenants/tenant_a/patients/p1').update({aiEnabled:false});await assert.rejects(ctx.service.store.saveDraft(scope,{kind:'therapy',status:'pending_review',summary:'Fictício'}),/Forbidden/);assert.equal([...ctx.db.map.keys()].filter(k=>k.includes('/aiDrafts/')).length,0);});
 test('revoked permission blocks approval',async()=>{const ctx=setup();await ctx.service.store.addRecord(ctx.actors.alice,'p1','Nota fictícia','Resumo fictício');const draft=await ctx.service.generate({actor:ctx.actors.alice,patientId:'p1',kind:'therapy'});await ctx.db.doc('tenants/tenant_a/patients/p1').update({aiEnabled:false});await assert.rejects(ctx.service.review({actor:ctx.actors.alice,patientId:'p1',draftId:draft.id,version:0,decision:'approve'}),/Forbidden/);assert.equal((await ctx.service.store.listRecords(ctx.actors.alice,'p1')).length,1);});
+
+test('professional applications require verified email and never grant clinical privileges',async()=>{
+ const ctx=setup();
+ const auth={verifyIdToken:async(token)=>({uid:'new_prof',email_verified:token==='verified-test-token'})};
+ const {store}=createClinicalService({auth,db:ctx.db,complete:async()=>{throw Error('not used')}});
+ await assert.rejects(store.requestRegistration('unverified-test-token',{displayName:'Fictício',professionalRegistration:'TESTE'}),/Forbidden/);
+ const out=await store.requestRegistration('verified-test-token',{displayName:'Fictício',professionalRegistration:'TESTE'});
+ assert.equal(out.status,'pending');
+ assert.equal(ctx.db.map.get('professionalApplications/new_prof').status,'pending');
+ assert.ok(![...ctx.db.map.keys()].some(k=>k.endsWith('/staff/new_prof')));
+ await assert.rejects(store.authenticate('verified-test-token'),/Forbidden/);
+ await assert.rejects(store.requestRegistration('verified-test-token',{displayName:'Fictício',professionalRegistration:'TESTE'}));
+});
+test('records remain accessible when AI is disabled',async()=>{
+ const ctx=setup();await ctx.service.store.addRecord(ctx.actors.alice,'p1','Nota fictícia','Resumo fictício');
+ await ctx.db.doc('tenants/tenant_a/patients/p1').update({aiEnabled:false});
+ assert.equal((await ctx.service.store.listRecords(ctx.actors.alice,'p1')).length,1);
+ assert.deepEqual(await ctx.service.store.listDrafts(ctx.actors.alice,'p1'),[]);
+});

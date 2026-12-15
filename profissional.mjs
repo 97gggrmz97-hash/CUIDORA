@@ -5,7 +5,7 @@ function message(s){$('status').textContent=s;}
 function element(tag,text,cls){const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;}
 async function api(action,data={}){
  if(!idToken)throw Error('Sessão encerrada');
- const response=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},body:JSON.stringify({action,...data}),cache:'no-store',credentials:'omit'});
+ const response=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},body:JSON.stringify({action,...data}),cache:'no-store',credentials:'same-origin'});
  const payload=await response.json().catch(()=>({error:'Resposta inválida'}));
  if(!response.ok){const msg=typeof payload.error==='string'?payload.error:response.status===503?'Servidor clínico indisponível: verifique a configuração Firebase.':'Falha de comunicação (HTTP '+response.status+')';const err=Error(msg);err.status=response.status;throw err;}
  return payload.result;
@@ -75,7 +75,7 @@ $('reg-request').addEventListener('click',()=>void (async()=>{try{
  if(!$('register').reportValidity())return;
  const password=$('reg-password').value;$('reg-password').value='';
  const session=await firebaseAuth('signInWithPassword',{email:$('reg-email').value,password,returnSecureToken:true});
- const r=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.idToken},body:JSON.stringify({action:'register_professional',displayName:$('reg-name').value,professionalRegistration:$('reg-license').value}),cache:'no-store'});
+ const r=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.idToken},body:JSON.stringify({action:'register_professional',displayName:$('reg-name').value,professionalRegistration:$('reg-license').value}),cache:'no-store',credentials:'same-origin'});
  if(!r.ok)throw Error('Solicitação não aceita. Confirme o e-mail ou consulte o administrador.');
  message('Solicitação registrada. Aguarda aprovação administrativa.');
  }catch(e){message(e.message)}})());

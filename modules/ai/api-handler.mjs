@@ -11,6 +11,7 @@ function safeError(e){
  if(e?.message==='Forbidden: Bootstrap identity mismatch')return [403,'Identidade da conta não confirmada'];
  if(e?.message==='Forbidden: Bootstrap conflicting role')return [403,'Conta vinculada a outro perfil'];
  if(e?.message==='Forbidden')return [403,'Acesso negado'];
+ if(e?.message==='Invalid session timing')return [422,'Informe uma data válida e término posterior ao início da sessão'];
  if(e?.message==='Invalid clinical context')return [422,'Registre uma evolução com resumo revisado para Claude'];
  if(e?.message==='Invalid AI output')return [502,'Claude retornou resposta fora do formato esperado'];
  if(e?.message==='Claude HTTP 401'||e?.message==='Claude HTTP 403')return [503,'Claude recusou a credencial da API'];
@@ -45,7 +46,7 @@ export function createClinicalApi({loadService}){
     case 'patient_create':result=await store.createPatient(actor,{displayName:body.displayName});break;
     case 'patient_configure':result=await store.configurePatient(actor,body.patientId,{professionalUids:body.professionalUids,aiEnabled:body.aiEnabled,authorizationReference:body.authorizationReference});break;
     case 'records':result=await store.listRecords(actor,body.patientId);break;
-    case 'record_add':result=await store.addRecord(actor,body.patientId,body.text,body.aiSummary);break;
+    case 'record_add':result=await store.addRecord(actor,body.patientId,body.text,body.aiSummary,body.session);break;
     case 'drafts':result=await store.listDrafts(actor,body.patientId);break;
     case 'generate':result=await generate({actor,patientId:body.patientId,kind:body.kind});break;
     case 'review':result=await review({actor,patientId:body.patientId,draftId:body.draftId,version:body.version,decision:body.decision,edited:body.edited});break;

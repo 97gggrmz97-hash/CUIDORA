@@ -31,6 +31,7 @@ function renderRecord(r){
  const li=element('li',null,'clinical-record');
  li.append(element('div',r.origin==='ai_approved'?'Plano aprovado por profissional':'Evolução registrada','muted'));
  if(r.createdAt&&Number.isFinite(Date.parse(r.createdAt)))li.append(element('div',new Date(r.createdAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}),'muted'));
+ if(r.session){const t=r.session;li.append(element('h3','Sessão nº '+t.number),element('p',String(t.date).split('-').reverse().join('/')+' • '+t.start+' às '+t.end+' • '+t.durationMinutes+' min','session-meta'));}
  if(r.origin!=='ai_approved'){li.append(element('p',r.text||r.summary||'(sem conteúdo)'));return li;}
  li.append(element('h3',kindNames[r.kind]||'Plano clínico'));
  let content=r;
@@ -74,7 +75,7 @@ $('patients').addEventListener('change',()=>{selectedId=$('patients').value;void
 $('refresh').addEventListener('click',()=>void withFeedback(patients));
 $('create-patient').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{await api('patient_create',{displayName:$('new-patient').value});$('new-patient').value='';await patients()})});
 $('configure').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');const uids=$('uids').value.split(',').map(s=>s.trim()).filter(Boolean);await api('patient_configure',{patientId:selectedId,professionalUids:uids,aiEnabled:$('enable-ai').checked,authorizationReference:$('authorization-ref').value});await details()})});
-$('add-record').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('record_add',{patientId:selectedId,text:$('record-text').value,aiSummary:$('record-summary').value});$('record-text').value='';$('record-summary').value='';await details()})});
+$('add-record').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('record_add',{patientId:selectedId,text:$('record-text').value,aiSummary:$('record-summary').value,session:{date:$('session-date').value,start:$('session-start').value,end:$('session-end').value}});$('record-text').value='';$('record-summary').value='';$('session-start').value='';$('session-end').value='';updateDuration();await details()})});
 $('generate').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{if(!selectedId)throw Error('Selecione um paciente');await api('generate',{patientId:selectedId,kind:$('kind').value});await details()})});
 
 async function firebaseAuth(action,body){
@@ -96,3 +97,10 @@ $('reg-request').addEventListener('click',()=>void (async()=>{try{
  if(!r.ok)throw Error('Solicitação não aceita. Confirme o e-mail ou consulte o administrador.');
  message('Solicitação registrada. Aguarda aprovação administrativa.');
  }catch(e){message(e.message)}})());
+
+function localClock(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return {date:p.year+'-'+p.month+'-'+p.day,time:p.hour+':'+p.minute};}
+function updateDuration(){const a=$('session-start').value,b=$('session-end').value;const mins=s=>Number(s.slice(0,2))*60+Number(s.slice(3));const d=mins(b)-mins(a);$('session-duration').textContent=a&&b?(d>0?'Duração real: '+d+' minutos':'Término deve ser posterior ao início.'):'Informe os horários reais.';}
+$('session-date').value=localClock().date;
+for(const id of ['session-start','session-end'])$(id).addEventListener('input',updateDuration);
+$('session-start-now').addEventListener('click',()=>{const t=localClock();$('session-date').value=t.date;$('session-start').value=t.time;$('session-end').value='';updateDuration();});
+$('session-end-now').addEventListener('click',()=>{const t=localClock();if($('session-date').value!==t.date){message('Informe manualmente o término para a data selecionada.');return;}$('session-end').value=t.time;updateDuration();});

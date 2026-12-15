@@ -138,7 +138,18 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     await audit(scope,{action:'patient_access_configured',fields:Object.keys(changes)});
     return {configured:true};
   }
-  async function addRecord(actor, patientId, text, aiSummary) {
+  async function addRecord(actor, patientId, text, aiSummary, session) {
+    let timing=null;
+    if(session!==undefined){
+      const {date,start,end}=session||{};
+      const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+      if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||typeof start!=='string'||typeof end!=='string'||!time.test(start)||!time.test(end))throw Error('Invalid session timing');
+      const mins=v=>Number(v.slice(0,2))*60+Number(v.slice(3));
+      const durationMinutes=mins(end)-mins(start);
+      if(durationMinutes<=0)throw Error('Invalid session timing');
+      timing={date,start,end,durationMinutes,timeZone:'America/Sao_Paulo'};
+    }
+    let sessionNumber=null;
     const scope = await authorize(actor, patientId, 'clinical_record');
     const body = sanitizeText(text, 8000);
     // Explicit professional-curated summary, not the raw clinical note, goes to Claude.
@@ -148,10 +159,16 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
       const staff=await tx.get(db.doc(`tenants/${scope.tenantId}/staff/${actor.uid}`));
       const patient=await tx.get(patientRef(scope));
       if(!staff.exists||staff.data().active!==true||staff.data().role!==actor.role||!patient.exists||patient.data().active===false||!clinicianAllowed(staff.data(),patient.data(),actor.uid))throw Error('Forbidden');
-      tx.create(record,{text:body,aiSummary:minimum,status:'finalized',origin:'manual',authorId:actor.uid,createdAt:now().toISOString()});
-      tx.create(db.collection(`tenants/${scope.tenantId}/audit`).doc(),{actorId:actor.uid,patientId,action:'record_created',recordId:record.id,at:now().toISOString()});
+      if(timing){
+        const prior=patient.data().sessionCount??0;
+        if(!Number.isSafeInteger(prior)||prior<0||prior>=Number.MAX_SAFE_INTEGER)throw Error('Invalid session counter');
+        sessionNumber=prior+1;
+        tx.update(patientRef(scope),{sessionCount:sessionNumber});
+      }
+      tx.create(record,{text:body,aiSummary:minimum,status:'finalized',origin:'manual',authorId:actor.uid,createdAt:now().toISOString(),...(timing?{session:{...timing,number:sessionNumber}}:{})});
+      tx.create(db.collection(`tenants/${scope.tenantId}/audit`).doc(),{actorId:actor.uid,patientId,action:'record_created',recordId:record.id,at:now().toISOString(),...(timing?{sessionNumber,...timing}:{})});
     });
-    return {id:record.id,status:'finalized'};
+    return {id:record.id,status:'finalized',...(timing?{session:{...timing,number:sessionNumber}}:{})};
   }
   async function listRecords(actor, patientId) {
     const scope = await authorize(actor, patientId, 'clinical_record');
@@ -163,7 +180,7 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     await authorize(actor,scope.patientId,'clinical_ai');
     const snap=await patientRef(scope).collection('records').orderBy('createdAt','desc').limit(100).get();
     const records=snap.docs.filter(d=>d.data().status==='finalized' && typeof d.data().aiSummary==='string' && d.data().aiSummary.length > 0)
-      .map(d=>({id:d.id,text:redactIdentifiers(d.data().aiSummary),status:'finalized'}));
+      .map(d=>({id:d.id,text:redactIdentifiers(d.data().aiSummary),status:'finalized',...(Number.isSafeInteger(d.data().session?.durationMinutes)?{durationMinutes:d.data().session.durationMinutes,sessionNumber:d.data().session.number}:{})}));
     // AI input is limited to finalised, minimally scoped records.
     while (JSON.stringify(records).length>MAX_BODY && records.length>1) records.pop();
     return {patientId:scope.patientId,tenantId:scope.tenantId,records};

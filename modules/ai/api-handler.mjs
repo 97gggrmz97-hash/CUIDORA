@@ -1,4 +1,4 @@
-const ACTIONS=new Set(['register_professional','patients','patient_create','patient_configure','records','record_add','drafts','generate','review']);
+const ACTIONS=new Set(['bootstrap_test_admin','register_professional','patients','patient_create','patient_configure','records','record_add','drafts','generate','review']);
 function send(res,status,data){res.status(status).json(data);}
 function safeError(e){
  if(e?.message==='Unauthorized')return [401,'Acesso não autorizado'];
@@ -19,6 +19,7 @@ export function createClinicalApi({loadService}){
    const body=typeof req.body==='string'?JSON.parse(req.body):req.body;
    if(!body||Array.isArray(body)||typeof body!=='object'||JSON.stringify(body).length>70000||!ACTIONS.has(body.action))throw Error('Invalid request');
    const {store,generate,review}=await loadService();
+   if(body.action==='bootstrap_test_admin')return send(res,200,{result:await store.bootstrapTestAdmin(token)});
    if(body.action==='register_professional')return send(res,200,{result:await store.requestRegistration(token,{displayName:body.displayName,professionalRegistration:body.professionalRegistration})});
    const actor=await store.authenticate(token);
    let result;

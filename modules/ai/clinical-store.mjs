@@ -44,13 +44,14 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     if(typeof token!=='string'||token.length<15||token.length>5000)throw Error('Unauthorized');
     let claims;try{claims=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
     const uid=claims.uid,tenantId='Clinica-teste';
-    if(!validId(uid)||typeof claims.email!=='string'||claims.email_verified!==true||claims.firebase?.sign_in_provider!=='password')throw Error('Forbidden');
+    if(!validId(uid)||typeof claims.email!=='string'||claims.firebase?.sign_in_provider!=='password')throw Error('Forbidden');
+    if(claims.email_verified!==true)throw Error('Forbidden: Bootstrap email unverified');
     const staff=await db.doc(`tenants/${tenantId}/staff/${uid}`).get();
-    if(!staff.exists||staff.data().role!=='clinic_admin'||staff.data().active!==true)throw Error('Forbidden');
+    if(!staff.exists||staff.data().role!=='clinic_admin'||staff.data().active!==true)throw Error('Forbidden: Bootstrap membership unavailable');
     const user=await auth.getUser(uid);
-    if(user.disabled||user.emailVerified!==true||user.email!==claims.email)throw Error('Forbidden');
+    if(user.disabled||user.emailVerified!==true||user.email!==claims.email)throw Error('Forbidden: Bootstrap identity mismatch');
     const existing=user.customClaims||{};
-    if((existing.cuidora_tenant_id&&existing.cuidora_tenant_id!==tenantId)||(existing.cuidora_role&&existing.cuidora_role!=='clinic_admin'))throw Error('Forbidden');
+    if((existing.cuidora_tenant_id&&existing.cuidora_tenant_id!==tenantId)||(existing.cuidora_role&&existing.cuidora_role!=='clinic_admin'))throw Error('Forbidden: Bootstrap conflicting role');
     if(existing.cuidora_tenant_id!==tenantId||existing.cuidora_role!=='clinic_admin'){
       await auth.setCustomUserClaims(uid,{...existing,cuidora_tenant_id:tenantId,cuidora_role:'clinic_admin'});
       await db.collection(`tenants/${tenantId}/audit`).add({actorId:uid,action:'synthetic_admin_bootstrap',at:now().toISOString()});

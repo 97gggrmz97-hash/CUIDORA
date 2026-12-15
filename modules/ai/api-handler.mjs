@@ -2,6 +2,10 @@ const ACTIONS=new Set(['bootstrap_test_admin','register_professional','patients'
 function send(res,status,data){res.status(status).json(data);}
 function safeError(e){
  if(e?.message==='Unauthorized')return [401,'Acesso não autorizado'];
+ if(e?.message==='Forbidden: Bootstrap email unverified')return [403,'Confirmação de e-mail ainda não reconhecida pelo servidor'];
+ if(e?.message==='Forbidden: Bootstrap membership unavailable')return [403,'Vínculo administrativo ativo não encontrado na clínica de teste'];
+ if(e?.message==='Forbidden: Bootstrap identity mismatch')return [403,'Identidade da conta não confirmada'];
+ if(e?.message==='Forbidden: Bootstrap conflicting role')return [403,'Conta vinculada a outro perfil'];
  if(e?.message==='Forbidden')return [403,'Acesso negado'];
  if(/Invalid|Missing|empty|too large|Draft unavailable|Context mismatch/.test(e?.message||''))return [422,'Dados inválidos ou desatualizados'];
  if(e?.message==='Clinical AI not configured'||e?.message==='Clinical Firebase not configured'||e?.message==='Clinical Firebase identity mismatch')return [503,'Serviço clínico indisponível'];

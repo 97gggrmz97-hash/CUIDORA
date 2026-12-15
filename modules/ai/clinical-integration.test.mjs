@@ -141,3 +141,29 @@ test('owner-authorized preview repair requires exact UID, verified identity and 
 test('owner recovery repairs missing or string true active, never false or string false',async()=>{const ctx=setup(),uid='owner_repair',email='owner@example.com';const auth={verifyIdToken:async()=>({uid,email,email_verified:true,firebase:{sign_in_provider:'password'}}),getUser:async()=>({email,emailVerified:true}),setCustomUserClaims:async()=>{}};const {store}=createClinicalService({auth,db:ctx.db,bootstrapAdminUid:uid});const ref=ctx.db.doc('tenants/Clinica-teste/staff/'+uid);await ref.create({role:'clinic_admin',active:'false'});await assert.rejects(store.bootstrapTestAdmin('owner-test-token'),/Forbidden/);await ref.update({active:false});await assert.rejects(store.bootstrapTestAdmin('owner-test-token'),/Forbidden/);await ref.update({active:'true'});await store.bootstrapTestAdmin('owner-test-token');assert.equal((await ref.get()).data().active,true);ctx.db.map.set(ref.path,{role:'clinic_admin'});await store.bootstrapTestAdmin('owner-test-token');assert.equal((await ref.get()).data().active,true);});
 
 test('session timing is persisted, numbered, audited and passed to AI without dates or raw notes',async()=>{const ctx=setup();const store=ctx.service.store;const a=ctx.actors.alice;for(const [end,duration] of [['13:40',40],['13:50',50],['13:20',20]]){const r=await store.addRecord(a,'p1','Nota privada','Resumo fictício',{date:'2026-12-15',start:'13:00',end});assert.equal(r.session.durationMinutes,duration);}const records=await store.listRecords(a,'p1');assert.deepEqual(records.map(r=>r.session.number),[1,2,3]);assert.equal(records[0].session.date,'2026-12-15');const scope=await store.authorize(a,'p1','clinical_ai');const context=await store.loadContext(scope);assert.equal(context.records[0].durationMinutes,40);assert.ok(!JSON.stringify(context).includes('2026-12-15'));assert.ok([...ctx.db.map.values()].some(r=>r.action==='record_created'&&r.sessionNumber===3));for(const timing of [{date:'2026-02-30',start:'13:00',end:'13:40'},{date:'2026-12-15',start:'13:00',end:'12:40'},{date:'2026-12-15',start:'25:00',end:'26:00'}])await assert.rejects(store.addRecord(a,'p1','Nota','Resumo',timing),/Invalid session timing/);await assert.rejects(store.addRecord(ctx.actors.bob,'p2','Nota','Resumo',{date:'2026-12-15',start:'13:00',end:'13:40'}),/Forbidden/);assert.equal((await store.listRecords(a,'p1')).length,3);});
+
+test('professional enrollment, tenant scoped approval, activation, suspension and duplicate license',async()=>{
+ const db=memory(),tenant='Clinica-teste',admin={uid:'manager',tenantId:tenant,role:'clinic_admin'},outside={uid:'outside',tenantId:'other',role:'clinic_admin'};
+ for(const a of [admin,outside])await db.doc('tenants/'+a.tenantId+'/staff/'+a.uid).create({role:'clinic_admin',active:true});
+ const users={new_prof:{email:'test@example.com',emailVerified:true},duplicate:{email:'duplicate@example.com',emailVerified:true}};
+ const auth={verifyIdToken:async t=>{const uid=t.replace('verified-token-','');return {uid,email:users[uid].email,email_verified:true,...users[uid].customClaims}},getUser:async uid=>users[uid],setCustomUserClaims:async(uid,c)=>{users[uid].customClaims=c}};
+ const {store}=createClinicalService({auth,db});
+ const profile={displayName:'Teste fictício',profession:'Fonoaudiologia',council:'CRFa',registration:'TESTE-123',state:'ES',city:'Cidade fictícia',specialty:'Linguagem',testAcknowledged:true};
+ const token='verified-token-new_prof';
+ await store.submitProfessional(token,profile);
+ await assert.rejects(store.activateProfessional(token),/Forbidden/);
+ assert.equal((await store.professionalDirectory(outside)).applications.length,0);
+ await assert.rejects(store.decideProfessional(outside,{uid:'new_prof',decision:'approve',verificationReference:'TESTE'}));
+ await assert.rejects(store.professionalDirectory({uid:'new_prof',tenantId:tenant,role:'professional'}),/Forbidden/);
+ await store.decideProfessional(admin,{uid:'new_prof',decision:'approve',verificationReference:'TESTE'});
+ await store.activateProfessional(token);
+ assert.equal((await store.authenticate(token)).role,'professional');
+ assert.equal((await store.listPatients(await store.authenticate(token))).length,0);
+ await store.submitProfessional('verified-token-duplicate',profile);
+ await assert.rejects(store.decideProfessional(admin,{uid:'duplicate',decision:'approve',verificationReference:'TESTE'}),/duplicate/);
+ await store.decideProfessional(admin,{uid:'new_prof',decision:'suspend'});
+ await assert.rejects(store.authenticate(token),/Forbidden/);
+ await assert.rejects(store.activateProfessional(token),/Forbidden/);
+ await store.decideProfessional(admin,{uid:'new_prof',decision:'reactivate'});
+ assert.equal((await store.authenticate(token)).role,'professional');
+});

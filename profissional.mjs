@@ -67,10 +67,10 @@ $('login').addEventListener('submit',e=>{e.preventDefault();void withFeedback(as
  const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value,password,returnSecureToken:true}),cache:'no-store'});
  if(!response.ok)throw Error('Credenciais não autorizadas');
  const session=await response.json();idToken=session.idToken;
- try{await api('patients')}catch(e){if(e.status!==403)throw e;const account=await firebaseAuth('lookup',{idToken});if(account.users?.[0]?.emailVerified!==true){await firebaseAuth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken});idToken=null;throw Error('Confirme o e-mail enviado e entre novamente.');}const verified=await firebaseAuth('signInWithPassword',{email:$('email').value,password,returnSecureToken:true});idToken=verified.idToken;await api('bootstrap_test_admin');const fresh=await firebaseAuth('signInWithPassword',{email:$('email').value,password,returnSecureToken:true});idToken=fresh.idToken;}
- await patients();$('login-panel').hidden=true;$('workspace').hidden=false;
+ try{await api('patients')}catch(e){if(e.status!==403)throw e;const account=await firebaseAuth('lookup',{idToken});if(account.users?.[0]?.emailVerified!==true){await firebaseAuth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken});idToken=null;throw Error('Confirme o e-mail enviado e entre novamente.');}const verified=await firebaseAuth('signInWithPassword',{email:$('email').value,password,returnSecureToken:true});idToken=verified.idToken;try{await api('activate_professional')}catch(activation){if(activation.status!==403)throw activation;try{await api('bootstrap_test_admin')}catch{throw activation}}const fresh=await firebaseAuth('signInWithPassword',{email:$('email').value,password,returnSecureToken:true});idToken=fresh.idToken;}
+ await patients();const me=await api('whoami');$('professional-admin').hidden=me.role!=='clinic_admin';$('login-panel').hidden=true;$('workspace').hidden=false;
 })});
-$('logout').addEventListener('click',()=>{idToken=null;selectedId=null;$('workspace').hidden=true;$('login-panel').hidden=false;$('records').replaceChildren();$('drafts').replaceChildren();message('Sessão local encerrada.');});
+$('logout').addEventListener('click',()=>{idToken=null;selectedId=null;$('professional-list').replaceChildren();$('professional-admin').hidden=true;$('workspace').hidden=true;$('login-panel').hidden=false;$('records').replaceChildren();$('drafts').replaceChildren();message('Sessão local encerrada.');});
 $('patients').addEventListener('change',()=>{selectedId=$('patients').value;void withFeedback(details)});
 $('refresh').addEventListener('click',()=>void withFeedback(patients));
 $('create-patient').addEventListener('submit',e=>{e.preventDefault();void withFeedback(async()=>{await api('patient_create',{displayName:$('new-patient').value});$('new-patient').value='';await patients()})});
@@ -93,8 +93,8 @@ $('reg-request').addEventListener('click',()=>void (async()=>{try{
  if(!$('register').reportValidity())return;
  const password=$('reg-password').value;$('reg-password').value='';
  const session=await firebaseAuth('signInWithPassword',{email:$('reg-email').value,password,returnSecureToken:true});
- const r=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.idToken},body:JSON.stringify({action:'register_professional',displayName:$('reg-name').value,professionalRegistration:$('reg-license').value}),cache:'no-store',credentials:'same-origin'});
- if(!r.ok)throw Error('Solicitação não aceita. Confirme o e-mail ou consulte o administrador.');
+ const r=await fetch('/api/clinical-ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.idToken},body:JSON.stringify({action:'submit_professional',profile:{displayName:$('reg-name').value,profession:$('reg-profession').value,council:$('reg-council').value,registration:$('reg-license').value,specialty:$('reg-specialty').value,state:$('reg-state').value,city:$('reg-city').value,telephone:$('reg-phone').value,testAcknowledged:$('reg-test').checked}}),cache:'no-store',credentials:'same-origin'});
+ if(!r.ok){const p=await r.json().catch(()=>({}));throw Error(typeof p.error==='string'?p.error:'Solicitação não aceita. Confirme o e-mail ou consulte o administrador.');}
  message('Solicitação registrada. Aguarda aprovação administrativa.');
  }catch(e){message(e.message)}})());
 
@@ -104,3 +104,29 @@ $('session-date').value=localClock().date;
 for(const id of ['session-start','session-end'])$(id).addEventListener('input',updateDuration);
 $('session-start-now').addEventListener('click',()=>{const t=localClock();$('session-date').value=t.date;$('session-start').value=t.time;$('session-end').value='';updateDuration();});
 $('session-end-now').addEventListener('click',()=>{const t=localClock();if($('session-date').value!==t.date){message('Informe manualmente o término para a data selecionada.');return;}$('session-end').value=t.time;updateDuration();});
+
+$('reg-profession').addEventListener('change',()=>{$('reg-council').value=({Fonoaudiologia:'CRFa',Medicina:'CRM',Psicologia:'CRP',Fisioterapia:'CREFITO',Terapia_ocupacional:'CREFITO',Enfermagem:'COREN',Nutricao:'CRN',Odontologia:'CRO'})[$('reg-profession').value]});
+async function refreshProfessionals(){
+ const session=idToken;const directory=await api('professional_directory');
+ if(session!==idToken)return;
+ const root=$('professional-list');root.replaceChildren();
+ const section=(title,items,application)=>{
+  root.append(element('h3',title));
+  if(!items.length)root.append(element('p','Nenhum registro.','muted'));
+  for(const p of items){
+   const card=element('article',null,'draft');
+   card.append(element('strong',p.displayName||'Profissional'),element('p',[p.profession,p.specialty,p.council,p.registration,p.state,p.city,p.email,p.telephone].filter(Boolean).join(' • ')),element('p','UID: '+p.id,'muted'),element('p',application?p.status:(p.active?'Ativo':'Suspenso'),'tag'));
+   const choices=application?(p.status==='pending'?['approve','reject']:[]):[p.active?'suspend':'reactivate'];
+   const evidence=element('input');evidence.placeholder='Referência da verificação fictícia';evidence.maxLength=160;
+   if(choices.includes('approve'))card.append(evidence);
+   for(const decision of choices){
+    const b=element('button',({approve:'Aprovar',reject:'Recusar',suspend:'Suspender',reactivate:'Reativar'})[decision],'secondary');b.type='button';
+    b.addEventListener('click',()=>void withFeedback(async()=>{if(session!==idToken)throw Error('Sessão encerrada');if(!confirm('Confirmar '+b.textContent+'?'))return;await api('professional_decision',{uid:p.id,decision,verificationReference:evidence.value});await refreshProfessionals()}));card.append(b);
+   }
+   root.append(card);
+  }
+ };
+ section('Solicitações de cadastro',directory.applications,true);
+ section('Profissionais vinculados',directory.staff,false);
+}
+$('professional-refresh').addEventListener('click',()=>void withFeedback(refreshProfessionals));

@@ -38,6 +38,91 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
     });
     return {status:'pending'};
   }
+  // Single synthetic clinic enrollment; no caller-selected tenant or role.
+  const enrollmentTenant='Clinica-teste';
+  async function verifiedIdentity(token){
+    if(typeof token!=='string'||token.length<15||token.length>5000)throw Error('Unauthorized');
+    let c;try{c=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
+    if(!validId(c.uid)||c.email_verified!==true||typeof c.email!=='string')throw Error('Forbidden');
+    const u=await auth.getUser(c.uid);
+    if(u.disabled||!u.emailVerified||u.email!==c.email)throw Error('Forbidden');
+    return {uid:c.uid,user:u};
+  }
+  async function submitProfessional(token,input){
+    const {uid,user}=await verifiedIdentity(token);
+    if(user.customClaims?.cuidora_role)throw Error('Forbidden');
+    const field=(k,max)=>sanitizeText(input[k],max);
+    const displayName=field('displayName',120), profession=field('profession',60), council=field('council',20).toUpperCase(), registration=field('registration',40).toUpperCase(), state=field('state',2).toUpperCase(), city=field('city',100), specialty=field('specialty',120);
+    const councils={Fonoaudiologia:'CRFa',Medicina:'CRM',Psicologia:'CRP',Fisioterapia:'CREFITO',Terapia_ocupacional:'CREFITO',Enfermagem:'COREN',Nutricao:'CRN',Odontologia:'CRO'};
+    if(councils[profession]?.toUpperCase()!==council||!['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'].includes(state)||!/^[-A-Z0-9./ ]{2,40}$/.test(registration))throw Error('Invalid professional profile');
+    const telephone=typeof input.telephone==='string'?input.telephone.trim():'';
+    if(telephone&&!/^\+?[0-9 ()-]{10,22}$/.test(telephone))throw Error('Invalid professional profile');
+    if(input.testAcknowledged!==true)throw Error('Invalid professional profile');
+    const ref=db.doc('tenants/'+enrollmentTenant+'/applications/'+uid);
+    await db.runTransaction(async tx=>{
+      const prior=await tx.get(ref),staff=await tx.get(db.doc('tenants/'+enrollmentTenant+'/staff/'+uid));
+      if(prior.exists||staff.exists)throw Error('Invalid application already exists');
+      tx.create(ref,{uid,displayName,profession,council,registration,state,city,specialty,telephone,email:user.email,status:'pending',createdAt:now().toISOString(),synthetic:true});
+    });
+    return {status:'pending'};
+  }
+  async function assertManager(actor,tx){
+    if(actor?.role!=='clinic_admin'||!validId(actor.uid)||!validId(actor.tenantId))throw Error('Forbidden');
+    const ref=db.doc('tenants/'+actor.tenantId+'/staff/'+actor.uid),snap=await (tx?tx.get(ref):ref.get());
+    if(!snap.exists||snap.data().active!==true||snap.data().role!=='clinic_admin')throw Error('Forbidden');
+  }
+  async function professionalDirectory(actor){
+    await assertManager(actor);
+    const base='tenants/'+actor.tenantId;
+    const [a,b]=await Promise.all([db.collection(base+'/applications').limit(100).get(),db.collection(base+'/staff').limit(100).get()]);
+    return {applications:a.docs.map(x=>({id:x.id,...x.data()})),staff:b.docs.filter(x=>x.data().role==='professional').map(x=>({id:x.id,...x.data()}))};
+  }
+  async function decideProfessional(actor,{uid,decision,verificationReference}){
+    await assertManager(actor);
+    if(!validId(uid)||uid===actor.uid||!['approve','reject','suspend','reactivate'].includes(decision))throw Error('Invalid professional action');
+    const base='tenants/'+actor.tenantId,app=db.doc(base+'/applications/'+uid),member=db.doc(base+'/staff/'+uid);
+    let target;
+    if(decision==='approve'||decision==='reactivate'){
+      target=await auth.getUser(uid);
+      if(target.disabled||!target.emailVerified||(target.customClaims?.cuidora_tenant_id&&target.customClaims.cuidora_tenant_id!==actor.tenantId)||(target.customClaims?.cuidora_role&&target.customClaims.cuidora_role!=='professional'))throw Error('Forbidden');
+    }
+    await db.runTransaction(async tx=>{
+      await assertManager(actor,tx);
+      const a=await tx.get(app),m=await tx.get(member),at=now().toISOString();
+      if(decision==='approve'||decision==='reject'){
+        if(!a.exists||a.data().status!=='pending'||m.exists)throw Error('Invalid application state');
+        const p=a.data();
+        if(decision==='approve'){
+          if(p.email!==target.email||p.synthetic!==true)throw Error('Forbidden');
+          const evidence=sanitizeText(verificationReference,160);
+          const normalized=p.registration.replace(/[^A-Z0-9]/g,'');
+          if(!normalized)throw Error('Invalid professional profile');
+          const index=db.doc(base+'/professionalLicenses/'+p.council+'_'+p.state+'_'+normalized);
+          const existing=await tx.get(index);
+          if(existing.exists)throw Error('Invalid duplicate registration');
+          tx.create(index,{uid,createdAt:at});
+          const {status,createdAt,...profile}=p;
+          tx.create(member,{...profile,role:'professional',active:true,approvedBy:actor.uid,approvedAt:at,verificationReference:evidence});
+        }
+        tx.update(app,{status:decision==='approve'?'approved':'rejected',reviewedBy:actor.uid,reviewedAt:at});
+      }else{
+        if(!m.exists||m.data().role!=='professional'||(decision==='suspend'?m.data().active!==true:m.data().active!==false))throw Error('Invalid professional action');
+        if(decision==='reactivate'&&m.data().email!==target.email)throw Error('Forbidden');
+        tx.update(member,{active:decision==='reactivate',statusChangedAt:at,statusChangedBy:actor.uid});
+      }
+      tx.create(db.collection(base+'/audit').doc(),{actorId:actor.uid,targetUid:uid,action:'professional_'+decision,at});
+    });
+    return {status:decision};
+  }
+  async function activateProfessional(token){
+    const {uid,user}=await verifiedIdentity(token);
+    const existing=user.customClaims||{};
+    if((existing.cuidora_tenant_id&&existing.cuidora_tenant_id!==enrollmentTenant)||(existing.cuidora_role&&existing.cuidora_role!=='professional'))throw Error('Forbidden');
+    const m=await db.doc('tenants/'+enrollmentTenant+'/staff/'+uid).get();
+    if(!m.exists||m.data().active!==true||m.data().role!=='professional'||m.data().email!==user.email)throw Error('Forbidden: Professional pending');
+    await auth.setCustomUserClaims(uid,{...existing,cuidora_tenant_id:enrollmentTenant,cuidora_role:'professional'});
+    return {activated:true,refreshRequired:true};
+  }
   // Explicit bootstrap: only a pre-provisioned administrator of the fixed test clinic, authenticated
   // with Firebase and already authorized in the server-controlled staff document.
   async function bootstrapTestAdmin(token) {
@@ -242,6 +327,6 @@ export function createClinicalStore({ auth, db, now = () => new Date(), uuid = (
       return callback(tx);
     });
   }
-  return { bootstrapTestAdmin, requestRegistration, authenticate, authorize, listPatients, createPatient, configurePatient, addRecord, listRecords, loadContext, saveDraft, consumeQuota, audit, listDrafts, transaction };
+  return { bootstrapTestAdmin, requestRegistration, submitProfessional, professionalDirectory, decideProfessional, activateProfessional, authenticate, authorize, listPatients, createPatient, configurePatient, addRecord, listRecords, loadContext, saveDraft, consumeQuota, audit, listDrafts, transaction };
 }
 export { patientPath };

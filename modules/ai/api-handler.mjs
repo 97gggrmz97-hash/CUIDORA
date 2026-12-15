@@ -1,4 +1,4 @@
-const ACTIONS=new Set(['bootstrap_test_admin','register_professional','patients','patient_create','patient_configure','records','record_add','drafts','generate','review']);
+const ACTIONS=new Set(['bootstrap_test_admin','register_professional','submit_professional','activate_professional','professional_directory','professional_decision','whoami','patients','patient_create','patient_configure','records','record_add','drafts','generate','review']);
 function send(res,status,data){res.status(status).json(data);}
 function safeError(e){
  if(e?.message==='Unauthorized')return [401,'Acesso não autorizado'];
@@ -10,6 +10,9 @@ function safeError(e){
  if(e?.message==='Forbidden: Bootstrap membership unavailable')return [403,'Vínculo administrativo ativo não encontrado na clínica de teste'];
  if(e?.message==='Forbidden: Bootstrap identity mismatch')return [403,'Identidade da conta não confirmada'];
  if(e?.message==='Forbidden: Bootstrap conflicting role')return [403,'Conta vinculada a outro perfil'];
+ if(e?.message==='Forbidden: Professional pending')return [403,'Cadastro aguardando aprovação ou acesso suspenso'];
+ if(e?.message==='Invalid professional profile')return [422,'Confira os dados profissionais, conselho, registro e estado'];
+ if(e?.message==='Invalid duplicate registration')return [422,'Registro profissional já vinculado nesta clínica'];
  if(e?.message==='Forbidden')return [403,'Acesso negado'];
  if(e?.message==='Invalid session timing')return [422,'Informe uma data válida e término posterior ao início da sessão'];
  if(e?.message==='Invalid clinical context')return [422,'Registre uma evolução com resumo revisado para Claude'];
@@ -39,9 +42,14 @@ export function createClinicalApi({loadService}){
    const {store,generate,review}=await loadService();
    if(body.action==='bootstrap_test_admin')return send(res,200,{result:await store.bootstrapTestAdmin(token)});
    if(body.action==='register_professional')return send(res,200,{result:await store.requestRegistration(token,{displayName:body.displayName,professionalRegistration:body.professionalRegistration})});
+   if(body.action==='submit_professional')return send(res,200,{result:await store.submitProfessional(token,body.profile||{})});
+   if(body.action==='activate_professional')return send(res,200,{result:await store.activateProfessional(token)});
    const actor=await store.authenticate(token);
    let result;
    switch(body.action){
+    case 'whoami':result={role:actor.role,tenantId:actor.tenantId};break;
+    case 'professional_directory':result=await store.professionalDirectory(actor);break;
+    case 'professional_decision':result=await store.decideProfessional(actor,body);break;
     case 'patients':result=await store.listPatients(actor);break;
     case 'patient_create':result=await store.createPatient(actor,{displayName:body.displayName});break;
     case 'patient_configure':result=await store.configurePatient(actor,body.patientId,{professionalUids:body.professionalUids,aiEnabled:body.aiEnabled,authorizationReference:body.authorizationReference});break;

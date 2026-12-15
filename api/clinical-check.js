@@ -4,7 +4,7 @@ import {getFirestore} from 'firebase-admin/firestore';
 import {createHash} from 'node:crypto';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
- if(process.env.VERCEL_ENV!=='preview'||req.method!=='GET'||createHash('sha256').update(String(req.query?.check||'')).digest('hex')!=='4d7da7a4')return res.status(404).end();
+ if(process.env.VERCEL_ENV!=='preview'||req.method!=='GET'||createHash('sha256').update(String(req.query?.check||'')).digest('hex')!=='44352efb7d846f559edbf757373b23385dba177c477124a3c2b0fad583e391a3')return res.status(404).end();
  try{
  const cfg=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON);
  if(cfg.project_id!=='cuidora-99c77')throw Error('project');

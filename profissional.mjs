@@ -23,12 +23,29 @@ async function details(){
  const patientId=selectedId;const session=idToken;
  const [records,drafts]=await Promise.all([api('records',{patientId}),api('drafts',{patientId})]);
  if(selectedId!==patientId||idToken!==session)return;
- for(const r of records){const li=element('li',r.text||r.summary||'(sem conteúdo)');li.prepend(element('div',r.origin==='ai_approved'?'Plano aprovado por profissional':'Evolução registrada','muted'));$('records').append(li)}
+ for(const r of records) $('records').append(renderRecord(r));
  for(const draft of drafts)renderDraft(draft,patientId);
+}
+const kindNames={therapy:'Plano terapêutico',next_session:'Planejamento da próxima sessão',home:'Plano domiciliar',progress:'Análise da evolução'};
+function renderRecord(r){
+ const li=element('li',null,'clinical-record');
+ li.append(element('div',r.origin==='ai_approved'?'Plano aprovado por profissional':'Evolução registrada','muted'));
+ if(r.createdAt&&Number.isFinite(Date.parse(r.createdAt)))li.append(element('div',new Date(r.createdAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}),'muted'));
+ if(r.origin!=='ai_approved'){li.append(element('p',r.text||r.summary||'(sem conteúdo)'));return li;}
+ li.append(element('h3',kindNames[r.kind]||'Plano clínico'));
+ let content=r;
+ if(typeof r.summary!=='string'&&typeof r.text==='string'){try{const parsed=JSON.parse(r.text);if(parsed&&typeof parsed==='object'&&typeof parsed.summary==='string')content=parsed;}catch{}}
+ li.append(element('h4','Resumo'),element('p',content.summary||r.text||'(sem conteúdo)'));
+ for(const [key,label] of [['suggestions','Objetivos e estratégias'],['limitations','Limitações e cuidados']]){
+ if(!Array.isArray(content[key])||!content[key].length)continue;
+ li.append(element('h4',label));const list=element('ul');for(const item of content[key])if(typeof item==='string')list.append(element('li',item));li.append(list);
+ }
+ if(Array.isArray(r.sourceIds)&&r.sourceIds.length){const source=element('details');source.append(element('summary','Registros de origem'),element('p',r.sourceIds.join(', '),'muted'));li.append(source);}
+ return li;
 }
 function renderDraft(d,patientId){
  const root=element('article',null,'draft');
- root.append(element('div',d.kind+' • '+d.status,'tag'));
+ root.append(element('div',(kindNames[d.kind]||d.kind)+' • '+({pending_review:'Aguardando revisão',approved:'Aprovado',discarded:'Descartado'}[d.status]||d.status),'tag'));
  const summary=element('textarea');summary.value=d.summary||'';summary.rows=4;summary.disabled=d.status!=='pending_review';summary.setAttribute('aria-label','Resumo da proposta');
  const suggestions=element('textarea');suggestions.value=(d.suggestions||[]).join('\n');suggestions.rows=4;suggestions.disabled=d.status!=='pending_review';suggestions.setAttribute('aria-label','Sugestões, uma por linha');
  const limitations=element('textarea');limitations.value=(d.limitations||[]).join('\n');limitations.rows=2;limitations.disabled=d.status!=='pending_review';limitations.setAttribute('aria-label','Limitações, uma por linha');

@@ -5,12 +5,16 @@ on:
       - 'modules/ai/**'
       - 'api/clinical-ai.js'
       - 'package.json'
+      - 'profissional.mjs'
+      - 'profissional.css'
       - '.github/workflows/clinical-ai-tests.yml'
   pull_request:
     paths:
       - 'modules/ai/**'
       - 'api/clinical-ai.js'
       - 'package.json'
+      - 'profissional.mjs'
+      - 'profissional.css'
   workflow_dispatch:
 permissions:
   contents: read

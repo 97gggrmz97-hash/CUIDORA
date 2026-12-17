@@ -1,4 +1,4 @@
-import {renderDemo} from '/demo-panel.mjs?v=22';
+import {renderDemo} from '/demo-panel.mjs?v=26';
 import {authMessage} from '/modules/enrollment/auth-messages.mjs';
 const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin';let token=null;
 const message=x=>$('status').textContent=x;
@@ -12,3 +12,4 @@ $('logout').onclick=showLogin;
 if(!admin)window.addEventListener('pageshow',e=>{if(e.persisted)showLogin();});
 $('show-password').onchange=()=>{$('password').type=$('show-password').checked?'text':'password';};
 $('reset-password').onclick=async()=>{if(!$('email').reportValidity())return;const b=$('reset-password');b.disabled=true;try{const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestType:'PASSWORD_RESET',email:$('email').value.trim()}),cache:'no-store'});const d=await r.json();if(!r.ok&&!['EMAIL_NOT_FOUND','INVALID_LOGIN_CREDENTIALS'].includes(d.error?.message))throw Error(authMessage(d.error?.message,'sendOobCode'));$('password').value='';message('Se houver uma conta elegível, você receberá um link de recuperação por e-mail. Confira também o spam. Depois, volte aqui e entre com a nova senha.');}catch(e){message(e.message)}finally{b.disabled=false;}};
+

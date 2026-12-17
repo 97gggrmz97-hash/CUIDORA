@@ -1,0 +1,31 @@
+import {child,adult} from './clinical-templates.mjs';
+const norm=x=>String(x??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+export function recommendations(record,birthDate,today=new Date().toISOString().slice(0,10)){
+ if(!record||!['child','adult'].includes(record.template)||!Array.isArray(record.answers))return [];
+ const t=record.template==='child'?child:adult, date=record.createdAt?.slice(0,10)||today;
+ const b=new Date(birthDate+'T00:00:00Z'),d=new Date(date+'T00:00:00Z');
+ const months=(d.getUTCFullYear()-b.getUTCFullYear())*12+d.getUTCMonth()-b.getUTCMonth()-(d.getUTCDate()<b.getUTCDate()?1:0);
+ const rows=record.answers.flatMap(s=>(s.values||[]).map((v,i)=>({section:t[s.section]?.title,label:t[s.section]?.fields[v.field??i]?.label,value:v.value}))).filter(x=>x.label);
+ const yes=(...labels)=>rows.filter(x=>labels.includes(x.label)&&norm(x.value)==='sim');
+ const no=(...labels)=>rows.filter(x=>labels.includes(x.label)&&norm(x.value)==='nao');
+ const text=(re)=>rows.filter(x=>['Motivo da consulta','Motivo da procura','Dificuldades de fala','Dificuldade de fala','Observações adicionais','Engasgos e frequência','Dificuldade alimentar e duração','Dificuldade auditiva e acompanhamento'].includes(x.label)&&typeof x.value==='string'&&!/^(nao|sem|nega|nenhum|ausencia)\b/.test(norm(x.value).trim())&&re.test(norm(x.value)));
+ const result=[];
+ const add=(name,reason,signals,age,scenario)=>{if(signals.length)result.push({name,reason,signals:[...new Set(signals.map(x=>x.section+' — '+x.label))],age,scenario});};
+ const language=[...text(/linguagem|atraso.*fala|vocabulario|compreens|nao fala|poucas palavras/),...no('Primeira palavra com um ano','Frases de duas palavras','Compreensão')];
+ const speech=text(/articul|fonem|troca|omiss|pronuncia|fala.*(dific|pouco clara)|dificuldade.*fala/);
+ const social=[...yes('Dificuldade de relacionamento','Preferência por brincar sozinho'),...text(/comunicacao|pragmat|interacao|autis/)];
+ const school=text(/alfabet|leitura|escrita|consciencia fonologica|aprendizagem/);
+ if(record.template==='child'&&months>=36&&months<96)add('ABFW — Fonologia','Investigar produção dos sons e processos fonológicos.',speech,'3 a 7 anos; conferir edição e normas.', 'language');
+ else add('Avaliação articulatória e fonológica adequada à idade','Investigar sons da fala com instrumento compatível; evitar normas infantis fora da faixa.',speech,'Selecionar instrumento conforme idade e manual.','language');
+ if(record.template==='child'&&months>=24&&months<84)add('ABFW — Vocabulário','Investigar vocabulário expressivo.',language,'2 a 6 anos; conferir manual.','language');
+ if(record.template==='child'&&months>=12&&months<84)add('ADL-2','Investigar linguagem compreensiva e expressiva.',language,'1 ano a 6 anos e 11 meses.','language');
+ if(record.template==='child'&&months>=12&&months<=48)add('PROC','Observar comunicação, compreensão e aspectos cognitivos.',[...language,...social],'12 a 48 meses; conferir manual.','autism');
+ add('Avaliação funcional de linguagem e comunicação','Examinar compreensão, expressão, interação e participação.',[...language,...social],'Adequar tarefas e normas à idade; em crianças pequenas considerar ABFW Pragmática conforme manual.','language');
+ if(record.template==='child'&&months>=48)add('CONFIAS','Investigar consciência fonológica quando pertinente à alfabetização.',school,'A partir da etapa pré-escolar; confirmar critérios do manual.','language');
+ add('Avaliação motora da fala e praxias oral/verbal','Investigar planejamento motor da fala, sem inferir apraxia a partir da anamnese.',text(/aprax|prax|inconsisten|planejamento motor|sequenc.*fala/),'Instrumento validado para idade e idioma.','orofacial');
+ add('Avaliação de fluência — ABFW Fluência ou protocolo específico de gagueira','Caracterizar disfluências, impacto e amostras de fala.',text(/gague|disfluen|bloqueio.*fala|repeticao.*silab/),'Confirmar normas e idade do instrumento.','fluency');
+ add('Avaliação vocal — CAPE-V ou GRBASI','Investigar qualidade vocal e encaminhamento otorrinolaringológico quando indicado.',[...yes('Rouquidão','Falhas na voz','Afonia'),...text(/rouquid|disfon|afonia|voz/)],'Adequar avaliação à idade e condições clínicas.','voice');
+ add('Avaliação audiológica','Investigar audição antes de atribuir dificuldades exclusivamente à linguagem.',[...yes('Otite'),...no('Percepção familiar da audição','Orienta cabeça ao som'),...text(/audic|auditiv|otite|surdez/)],'Selecionar exames conforme idade e indicação.','hearing');
+ add('Avaliação de motricidade orofacial e deglutição','Investigar função oral e segurança alimentar; sinais de aspiração exigem avaliação profissional prioritária.',text(/engasg|deglut|mastig|disfag|sialorre|suc[cç]ao/),'Instrumentos específicos conforme idade e condições.','swallowing');
+ return result;
+}

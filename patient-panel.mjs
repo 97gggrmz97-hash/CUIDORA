@@ -1,7 +1,7 @@
 import {consentTitle,clauses} from '/modules/enrollment/consent.mjs';
 import {modalities,exams,areas,assessmentFields,examFields,therapyReady} from '/modules/enrollment/modalities.mjs';
 // Patient UI is only mounted when the server reports a validated clinical workspace.
-export async function renderPatientPanel(root,token){
+export async function renderPatientPanel(root,token,initialPatient=null){
  const e=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const status=e('p','','work-status');status.setAttribute('role','status');let selected=null,busy=false;
  const call=async(action,body={})=>{const r=await fetch('/api/patient-records',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action,...body}),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'Operação indisponível');return d;};
@@ -31,5 +31,7 @@ export async function renderPatientPanel(root,token){
  const slot=e('div');c.append(slot);function build(){slot.replaceChildren();const specialized=kind==='exam'?examFields[special.value]:kind==='assessment'?assessmentFields[special.value]:[];if(!specialized)return;const fields=kind==='exam'?[['Observações','observations'],...specialized,['Conclusão profissional','conclusion'],['Retorno ou encaminhamento','referral'],['Complementos','custom']]:kind==='assessment'?[...clinical.assessment.slice(0,1),...specialized,...clinical.assessment.slice(1)]:clinical[kind];const make=(prior=null)=>form(slot,fields.map(([l,k],i)=>[l,k,'textarea',i===0||k==='conclusion']),async (values,f)=>{await call('record_add',{...base(),kind,modality:chooser.value,specialty:special.value||null,fields:values,confirmed:new FormData(f).get('confirmed')==='yes',...(prior?{supersedes:prior.id}:{})});await detail(tab);},prior?.fields??{},f=>{const l=e('label','Confirmo a revisão e finalização deste registro');const n=e('input');n.type='checkbox';n.name='confirmed';n.value='yes';n.required=true;l.prepend(n);f.append(l);});make();for(const r of d.records.filter(r=>r.kind===kind&&r.modality===chooser.value&&(!['assessment','exam'].includes(kind)||r.specialty===special.value)))slot.append(button('Complementar registro de '+new Date(r.createdAt).toLocaleDateString('pt-BR'),()=>{slot.replaceChildren();make(r);},true));}chooser.onchange=build;special.onchange=build;build();
 
  }
+ if(initialPatient){const d=await call('list');selected=d.patients.find(x=>x.id===initialPatient);if(selected){await detail('Dados');return;}}
  await list();
 }
+

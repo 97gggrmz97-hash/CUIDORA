@@ -1,3 +1,4 @@
+import {agendaAction,agendaActions} from './agenda.mjs';
 import {createHash} from 'node:crypto';
 import {consentFields,consentVersion,clauses} from './consent.mjs';
 import {validateModalities,assessmentFields,examFields,therapyReady} from './modalities.mjs';
@@ -21,6 +22,7 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
  await check();
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
  const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
+ if(agendaActions.has(b.action))return agendaAction({db,collection:name=>db.collection('clinicalWorkspaces/'+uid+'/'+name),check,at,synthetic:false,audit:(tx,action,extra)=>log(tx,action,extra.patientId,extra),requirePatient:async(tx,patientId,active)=>{if(!id(patientId))throw Error('Invalid patient');const p=await tx.get(collection.doc(patientId));if(!p.exists||p.data().ownerUid!==uid||active&&p.data().status!=='active')throw Error('Forbidden');}},b);
  if(b.action==='list'){const own=await collection.orderBy('name').limit(200).get();const inbox=await db.collection('clinicalWorkspaces/'+uid+'/incomingShares').limit(200).get();const shared=[];for(const entry of inbox.docs){const x=entry.data();if(x.active!==true||!id(x.ownerUid)||!id(x.patientId))continue;const p=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId).get(),g=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId+'/shares/'+uid).get();const w=await db.doc('productionProfessionalWorkspaces/'+x.ownerUid).get(),a=await db.doc('productionProfessionalApplications/'+x.ownerUid).get();if(p.exists&&g.exists&&g.data().active===true&&g.data().recipientUid===uid&&g.data().expiresAt>at()&&w.exists&&w.data().clinicalEnabled===true&&a.exists&&a.data().status==='approved')shared.push({id:p.id,ownerUid:x.ownerUid,name:p.data().name,status:p.data().status,shared:true});}return {patients:own.docs.map(x=>({id:x.id,ownerUid:uid,name:x.data().name,status:x.data().status})),shared};}
  if(b.action==='create'){const data=patientFields(b,now()),ref=collection.doc();return db.runTransaction(async tx=>{await check(tx);tx.create(ref,{...data,ownerUid:uid,status:'active',createdAt:at(),updatedAt:at(),version:0});log(tx,'patient_created',ref.id);return {id:ref.id};});}
  if(!id(b.patientId))throw Error('Invalid patient');
@@ -43,3 +45,4 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
  throw Error('Invalid action');
  };
 }
+

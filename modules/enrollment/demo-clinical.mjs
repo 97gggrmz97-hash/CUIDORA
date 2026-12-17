@@ -1,3 +1,4 @@
+import {agendaAction,agendaActions} from './agenda.mjs';
 import {modes,validateAssessment,assessmentSummary,ageMonths,modeItems,validateAnalysis} from './abfw.mjs';
 import {syntheticAnswer,familyDetail} from './anamnesis-fields.mjs';
 import {child,adult} from './clinical-templates.mjs';
@@ -54,10 +55,7 @@ export function demoService({auth,db,complete,library,now=()=>new Date()}){
    return db.runTransaction(async tx=>{await check(tx);const ref=collection('patients').doc(patientId),p=await tx.get(ref);if(!p.exists||p.data().synthetic!==true)throw Error('Forbidden');tx.update(ref,{displayName:body.displayName,birthDate:body.birthDate,profile:{sex:body.sex,guardian:body.guardian},...modes});audit(tx,'demo_profile_saved',{patientId});return {ok:true};});
   }
   async function requirePatient(tx){if(!patientValid)throw Error('Invalid patient');const p=await (tx?tx.get(collection('patients').doc(patientId)):collection('patients').doc(patientId).get());if(!p.exists||p.data().synthetic!==true)throw Error('Forbidden');}
-  if(body.action==='schedule'){
-   if(!dateValid(body.date)||!timeValid(body.start)||!timeValid(body.end)||minutes(body.end)<=minutes(body.start))throw Error('Invalid schedule');
-   return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);const day=collection('agendaDays').doc(body.date),d=await tx.get(day);const slots=d.exists?d.data().slots:[];if(!Array.isArray(slots)||slots.length>=40||slots.some(s=>minutes(body.start)<minutes(s.end)&&minutes(body.end)>minutes(s.start)))throw Error('Invalid conflict');const ref=collection('agenda').doc();tx.create(ref,{patientId,date:body.date,start:body.start,end:body.end,status:'scheduled',synthetic:true});tx.set(day,{slots:[...slots,{start:body.start,end:body.end,id:ref.id}]});audit(tx,'demo_schedule_created',{patientId});return {ok:true};});
-  }
+  if(agendaActions.has(body.action))return agendaAction({db,collection,check,at,audit,synthetic:true,requirePatient:async(tx,id)=>{if(!fixedPatients.some(p=>p.id===id))throw Error('Invalid patient');const p=await tx.get(collection('patients').doc(id));if(!p.exists||p.data().synthetic!==true)throw Error('Forbidden');}},body);
   const records=()=>collection('patients').doc(patientId).collection('records');
   const drafts=()=>collection('patients').doc(patientId).collection('drafts');
   if(body.action==='modalities_update'){const modes=validateModalities(body);return db.runTransaction(async tx=>{await check(tx);await requirePatient(tx);tx.update(collection('patients').doc(patientId),modes);audit(tx,'demo_modalities_updated',{patientId});return {ok:true};});}
@@ -233,3 +231,4 @@ export function demoService({auth,db,complete,library,now=()=>new Date()}){
   throw Error('Invalid action');
  };
 }
+

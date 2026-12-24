@@ -46,6 +46,7 @@ export async function agendaAction({db,collection,check,requirePatient,audit,at,
  return db.runTransaction(async tx=>{
   await check(tx);
   const ref=collection('agenda').doc(b.id),snap=await tx.get(ref);if(!snap.exists||snap.data().synthetic!==synthetic)throw Error('Forbidden');
+  if(snap.data().portalBooking===true)throw Error('Invalid portal booking');
   const old=safeAppointment(snap);old.id=b.id;if(old.version!==b.version)throw Error('Invalid agenda version');
   await requirePatient(tx,old.patientId,false);
   let next={...old};

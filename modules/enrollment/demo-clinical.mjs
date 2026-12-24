@@ -1,3 +1,4 @@
+import {portalOwner,portalOwnerActions} from './portal-booking.mjs';
 import {agendaAction,agendaActions} from './agenda.mjs';
 import {modes,validateAssessment,assessmentSummary,ageMonths,modeItems,validateAnalysis} from './abfw.mjs';
 import {syntheticAnswer,familyDetail} from './anamnesis-fields.mjs';
@@ -41,6 +42,7 @@ export function demoService({auth,db,complete,library,now=()=>new Date()}){
   const scope={tenantId:uid,actorId:uid,patientId};
   const at=()=>now().toISOString();
   const audit=(tx,action,extra={})=>tx.create(collection('audit').doc(),{actorUid:uid,action,at:at(),...extra});
+  if(portalOwnerActions.has(body.action))return portalOwner({db,uid,check,now},body);
   if(body.action==='dashboard'){
    const [patients,agenda]=await Promise.all([collection('patients').limit(2).get(),collection('agenda').orderBy('date','asc').limit(100).get()]);
    return {patients:patients.docs.map(d=>({id:d.id,displayName:d.data().displayName,birthDate:d.data().birthDate??null,profile:d.data().profile??null,modalities:d.data().modalities??['therapy'],exams:d.data().exams??[],areas:d.data().areas??[]})),agenda:agenda.docs.map(d=>({id:d.id,...d.data()})),availablePatients:fixedPatients,clinicalEnabled:false};

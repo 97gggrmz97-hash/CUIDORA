@@ -9,14 +9,14 @@ import {sessionTablePanel} from '/session-table-panel.mjs';
 import {homePanel} from '/home-panel.mjs?v=2';
 import {abfwPanel} from '/abfw-panel.mjs?v=2';
 import {modalities,exams,areas,therapyReady} from '/modules/enrollment/modalities.mjs';
-import {renderPatientPanel} from '/patient-panel.mjs?v=40';
+import {renderPatientPanel} from '/patient-panel.mjs?v=42';
 export async function renderDemo(root,token,profile={}){
  const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
  const shell=el('section',null,'work-shell'),nav=el('nav',null,'work-nav'),main=el('div',null,'work-main'),status=el('p',null,'work-status');status.setAttribute('role','status');
  const toggle=el('button','☰ Menu','secondary work-toggle');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));};
  shell.append(toggle,nav,main);root.append(shell);const anamnesisDrafts=new Map();let formDrafts={},activeAutosave=null;let current='',patientOpen=false,view='Início',tab='Visão geral',data,history,extras,busy=false;
  const labels={therapy:'Plano terapêutico geral',next_session:'Planejamento das próximas sessões',home:'Plano domiciliar',progress:'Análise da evolução clínica'};
- const real=profile.clinicalEnabled===true;const menus=real?['Início','Agenda','Pacientes']:['Início','Agenda','Pacientes','Portal e recepção','Financeiro','Indicadores','Configurações'];
+ const real=profile.clinicalEnabled===true;const menus=real?['Início','Agenda','Pacientes']:['Início','Agenda','Pacientes','Cadastro de pacientes','Portal e recepção','Financeiro','Indicadores','Configurações'];
  const navPaths={"Início":"M3 10l9-7 9 7v10H3z M9 20v-7h6v7","Agenda":"M4 6h16v15H4z M4 10h16 M8 3v6 M16 3v6","Pacientes":"M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M14 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 8 M20 21v-2a4 4 0 0 0-3-4","Financeiro":"M3 5h18v14H3z M3 9h18 M16 15h2","Indicadores":"M3 3v18h18 M7 16v-5 M12 16V7 M17 16v-9","Configurações":"M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4"};
  Object.assign(navPaths,{'Voltar':'M19 12H5 M12 19l-7-7 7-7','Suporte':'M3 12a9 9 0 0 1 18 0v5a3 3 0 0 1-3 3h-4 M3 12v4h4v-5H3 M21 12v4h-4v-5h4','Sair':'M10 4H4v16h6 M9 12h12 M16 7l5 5-5 5'});
  function navIcon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','nav-icon');svg.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',navPaths[name]||'M4 4h16v16H4z');svg.append(p);return svg;}
@@ -68,7 +68,7 @@ export async function renderDemo(root,token,profile={}){
  }
  async function refresh(){if(activeAutosave){await activeAutosave.flush();activeAutosave.close();activeAutosave=null;}
   if(real){const d=await api('list');data={patients:d.patients.map(p=>({...p,displayName:p.name})),agenda:[]};}else data=await api('dashboard');if(!data.patients.some(p=>p.id===current))current=data.patients[0]?.id||'';
-  if(current&&!real&&view!=='Agenda'){const id=current;const [forms,records,additional]=await Promise.all([api('form_drafts',{patientId:id}),api('history',{patientId:id}),api('extras',{patientId:id})]);formDrafts=forms.forms;history=records;extras=additional;}else{formDrafts={};history={records:[],drafts:[]};extras={cycles:[],documents:[],finance:[]};}
+  if(current&&!real&&view!=='Agenda'&&view!=='Cadastro de pacientes'){const id=current;const [forms,records,additional]=await Promise.all([api('form_drafts',{patientId:id}),api('history',{patientId:id}),api('extras',{patientId:id})]);formDrafts=forms.forms;history=records;extras=additional;}else{formDrafts={};history={records:[],drafts:[]};extras={cycles:[],documents:[],finance:[]};}
   const brand=el('div',null,'workspace-brand');brand.append(el('strong','CUIDORA'),el('span','ÁREA DE TRABALHO'));nav.replaceChildren(brand);for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   const footer=el('div',null,'work-nav-footer');
   const support=el('a',null,'work-link work-support');support.href='https://wa.me/5527996542382?text='+encodeURIComponent('Olá! Preciso de suporte técnico da CUIDORA.');support.target='_blank';support.rel='noopener noreferrer';support.replaceChildren(navIcon('Suporte'),el('span','Suporte'));support.setAttribute('aria-label','Suporte técnico pelo WhatsApp');if(profile.openAccount){
@@ -76,7 +76,7 @@ export async function renderDemo(root,token,profile={}){
  footer.append(me);
 }
 footer.append(support);
-  const exit=el('button',null,'work-link work-exit');exit.type='button';exit.replaceChildren(navIcon('Sair'),el('span','Sair'));exit.onclick=async()=>{if(busy){status.textContent='Aguarde a conclusão da operação antes de sair.';return;}if(real&&activeAutosave){try{await activeAutosave.flush();activeAutosave.close()}catch(err){status.textContent=err.message;return}}document.getElementById('logout').click();};footer.append(exit);nav.append(footer);
+  const exit=el('button',null,'work-link work-exit');exit.type='button';exit.replaceChildren(navIcon('Sair'),el('span','Sair'));exit.onclick=async()=>{if(busy){status.textContent='Aguarde a conclusão da operação antes de sair.';return;}if((real||view==='Cadastro de pacientes')&&activeAutosave){try{await activeAutosave.flush();activeAutosave.close()}catch(err){status.textContent=err.message;return}}document.getElementById('logout').click();};footer.append(exit);nav.append(footer);
   main.replaceChildren(el('p',real?'PRONTUÁRIO DEFINITIVO • acesso autorizado':'DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status);const heading=el('div',null,'work-module-heading');heading.append(el('h2',view==='Início'?'Área de trabalho':view));if(view!=='Início'){const back=button('Voltar',()=>go('Início'),'secondary work-return');back.replaceChildren(navIcon('Voltar'),el('span','Voltar'));back.setAttribute('aria-label','Voltar à área de trabalho inicial');back.title='Voltar à área de trabalho';heading.append(back);}main.append(heading);
  if(view==='Início'&&profile.openAccount&&profile.history?.length){
   const note=el('div',null,'work-notice');
@@ -84,11 +84,15 @@ footer.append(support);
   main.append(note);
  }
   if(real&&view==='Início'){const c=card('Área de trabalho');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'));main.append(c);return;}
-  if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar ou abrir paciente',()=>go('Pacientes','Visão geral')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
+  if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar paciente fictício',()=>go('Cadastro de pacientes')),button('Abrir pacientes de demonstração',()=>go('Pacientes')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
   if(view==='Portal e recepção'){await portalPanel({root:main,api,role:'owner',patients:data.patients,openPatient:async id=>{current=id;await go('Pacientes','Sessões e evoluções');}});return;}
   if(view==='Agenda'){await agendaPanel({root:main,api,patients:data.patients,openPatient:async id=>{current=id;await go('Pacientes','Sessões e evoluções');}});return;}
+  if(view==='Cadastro de pacientes'&&!real){
+   main.append(el('p','Área de testes isolada. Use somente dados fictícios. Os cadastros desta área não entram na agenda de demonstração nem são transferidos para a clínica.','work-notice'));
+   await renderPatientPanel(main.appendChild(el('div')),token,null,handle=>{activeAutosave=handle},true);return;
+  }
   if(view==='Pacientes'&&profile.clinicalEnabled===true){await renderPatientPanel(main.appendChild(el('div')),token,patientOpen?current:null,handle=>{activeAutosave=handle});return;}
-  if(view==='Pacientes'&&!patientOpen){const c=card('Cadastro e seleção');patientPicker(c);main.append(c);return;}
+  if(view==='Pacientes'&&!patientOpen){const c=card('Cadastro e seleção');c.append(button('Testar cadastro completo',()=>go('Cadastro de pacientes')));patientPicker(c);main.append(c);return;}
   
   if(view==='Indicadores'){main.append(el('p',data.patients.length+' pacientes fictícios • '+data.agenda.length+' agendamentos de demonstração'));return;}
   if(view==='Configurações'){main.append(el('p','Ambiente individual isolado. Prontuários reais bloqueados.'));return;}

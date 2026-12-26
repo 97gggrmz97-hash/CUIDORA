@@ -1,0 +1,10 @@
+.reg-form{gap:16px}.reg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;border:1px solid #c7dfdd;border-radius:14px;padding:16px;margin:12px 0;min-width:0}
+.reg-grid legend{font-size:1rem;color:#145e61;font-weight:700;padding:0 8px}
+.reg-grid label,.reg-form details{min-width:0;overflow-wrap:anywhere}
+.reg-grid input:not([type=checkbox]){width:100%;min-width:0;font-size:16px}
+.reg-grid input[type=checkbox]{width:auto}
+.reg-status{font-weight:600;color:#155758;overflow-wrap:anywhere}
+.reg-form summary,.work-card summary,.reg-page summary{cursor:pointer;color:#185b5c;font-weight:650;padding:12px 0}
+.reg-results{display:grid;gap:9px;padding-top:10px}.reg-results button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.reg-page{max-width:860px;margin:auto}.reg-page section{margin:18px 0}
+.reg-page [hidden],.reg-form [hidden]{display:none!important}

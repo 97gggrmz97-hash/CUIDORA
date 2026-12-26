@@ -1,3 +1,5 @@
+import {patientFields,guardianFields,intake,minor,reserve,saveNew,admissions,patientPortal} from './registry.mjs';
+export {patientFields,guardianFields} from './registry.mjs';
 import {allQuestions} from './record-questions.mjs';
 import {pack,unpack,draftId,sessionInfo,sameWorkspace} from './clinical-storage.mjs';
 import {agendaAction,agendaActions} from './agenda.mjs';
@@ -9,16 +11,14 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const str=(x,max,required=false)=>{if(x==null&&!required)return '';if(typeof x!=='string'||x.length>max||required&&!x.trim())throw Error('Invalid field');return x.trim();};
 const date=x=>{if(typeof x!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x)||!Number.isFinite(Date.parse(x))||new Date(x).toISOString().slice(0,10)!==x)throw Error('Invalid date');return x;};
 const states=['active','suspended','closed'];
-export function patientFields(b,now=new Date()){const birthDate=date(b.birthDate);if(birthDate>now.toISOString().slice(0,10))throw Error('Invalid date');return {...validateModalities(b),name:str(b.name,160,true),cpf:str(b.cpf,20),address:str(b.address,300),birthDate,preferredName:str(b.preferredName,120),phone:str(b.phone,40),email:str(b.email,160),city:str(b.city,120),state:str(b.state,2),contactPreference:str(b.contactPreference,80)};}
-export function guardianFields(b){return {name:str(b.name,160,true),relationship:str(b.relationship,80,true),cpf:str(b.cpf,20),address:str(b.address,300),phone:str(b.phone,40,true),email:str(b.email,160),legalRepresentative:b.legalRepresentative===true};}
 export function clinicalFields(b,draft=false){if(!['anamnesis','assessment','evolution','exam'].includes(b.kind))throw Error('Invalid type');const modality=b.modality??'therapy';if(!['therapy','exam','consult','assessment'].includes(modality)||b.kind==='exam'&&modality!=='exam'||b.kind==='assessment'&&!['therapy','assessment'].includes(modality)||b.kind==='evolution'&&modality!=='therapy')throw Error('Invalid modality');const specialized=b.kind==='assessment'?assessmentFields[b.specialty]:b.kind==='exam'?examFields[b.specialty]:null;if((b.kind==='assessment'||b.kind==='exam')&&!specialized)throw Error('Invalid specialty');const fields=b.kind==='evolution'?['observations','findings','goals','conduct','progress','next','custom']:b.kind==='anamnesis'?['complaint','history','development','health','communication','feeding','school','goals','pregnancy','birthHistory','hearing','sleep','voice','family','medications','priorCare','custom']:b.kind==='exam'?['observations',...specialized.map(x=>x[1]),'conclusion','referral','custom']:['observations',...(specialized||[]).map(x=>x[1]),'findings','goals','conduct','custom'];if(b.kind==='anamnesis'){
  for(const q of allQuestions)if(b.fields?.[q.key])fields.push(q.key);
  }
  if(!draft&&b.confirmed!==true)throw Error('Invalid confirmation');return {kind:b.kind,modality,specialty:specialized?b.specialty:null,fields:Object.fromEntries(fields.map(k=>[k,str(b.fields?.[k],6000,!draft&&(k===fields[0]||b.kind==='exam'&&k==='conclusion'))]))};}
-export function compatible(a,w,uid){
+export function compatible(a,w,uid,sandbox=false){
  if(!a.exists||!w.exists)return false;
  const p=a.data(),s=w.data();
- return p.environment==='production'&&p.status==='approved'&&p.uid===uid&&s.ownerUid===uid&&s.environment==='production'&&s.clinicalEnabled===true&&
+ return p.environment==='production'&&p.status==='approved'&&p.uid===uid&&s.ownerUid===uid&&s.environment==='production'&&s.clinicalEnabled===!sandbox&&
  (!p.clinic||(p.clinic.role==='professional'&&id(p.clinic.id)));
 }
 function sameClinic(a,b){
@@ -31,23 +31,56 @@ export function currentGrant(g,uid,a,w,other,otherSpace,owner,time){
  return grant.active===true&&grant.scope==='clinical_read_only'&&grant.clinicId===a.data().clinic.id&&grant.recipientUid===uid&&
   grant.ownerEpoch===(otherSpace.data().grantEpoch||0)&&grant.recipientEpoch===(w.data().grantEpoch||0)&&Date.parse(grant.expiresAt)>Date.parse(time);
 }
-export function patientService({auth,db,enabled=false,now=()=>new Date()}){
+export function patientService({auth,db:source,enabled=false,sandbox=false,now=()=>new Date()}){
+ const path=p=>p.replace(/^clinicalWorkspaces\//,'registrationSandbox/');
+ const db=sandbox?{doc:p=>source.doc(path(p)),collection:p=>source.collection(path(p)),runTransaction:f=>source.runTransaction(f)}:source;
  return async(token,b)=>{
- if(!enabled)throw Error('Clinical locked');
+ if(!enabled&&!sandbox)throw Error('Clinical locked');
  let c;try{c=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
- if(!id(c.uid)||c.email_verified!==true||!c.firebase?.sign_in_second_factor)throw Error('Forbidden');
+ const portal=['submit_intake','my_requests'].includes(b.action);
+ if(sandbox&&(portal||b.action.startsWith('intake_')||b.action==='share'||b.action==='revoke'||b.ownerUid&&b.ownerUid!==c.uid))throw Error('Forbidden');
+ if(!id(c.uid)||c.email_verified!==true||!sandbox&&!portal&&!c.firebase?.sign_in_second_factor)throw Error('Forbidden');
  const u=await auth.getUser(c.uid);if(u.disabled||!u.emailVerified||u.email!==c.email||u.customClaims?.cuidora_tenant_id||u.customClaims?.cuidora_role)throw Error('Forbidden');
+ if(portal)return patientPortal({db,auth,now},c,b);
  const uid=c.uid,app=db.doc('productionProfessionalApplications/'+uid),space=db.doc('productionProfessionalWorkspaces/'+uid);
  const get=(r,tx)=>tx?tx.get(r):r.get();
- async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!compatible(a,w,uid)||a.data().email!==u.email||(w.data().sessionAfter&&(!c.auth_time||c.auth_time<=w.data().sessionAfter)))throw Error('Forbidden');return [a,w];}
+ async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!compatible(a,w,uid,sandbox)||a.data().email!==u.email||(w.data().sessionAfter&&(!c.auth_time||c.auth_time<=w.data().sessionAfter)))throw Error('Forbidden');return [a,w];}
  await check();
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
  const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
+ if(b.action.startsWith('intake_'))return admissions({db,uid,check,log,collection,now},b);
+ const draftRef=db.doc('clinicalWorkspaces/'+uid+'/registrationDrafts/current');
+ if(['registration_save','registration_get','registration_clear'].includes(b.action)){
+  return db.runTransaction(async tx=>{
+   const [a]=await check(tx),doc=await tx.get(draftRef),r=doc.data(),version=r?.version||0;
+   const clinic=a.data().clinic?.id||null;
+   if(b.action==='registration_get')return {version,draft:r?.clinic===clinic&&r.protectedV1?unpack(draftRef.path,r).draft:null};
+   if(b.version!==version)throw Error('Invalid version');
+   const data={version:version+1,clinic,at:at()};
+   if(b.action==='registration_save'){
+    if(!b.draft||typeof b.draft!=='object'||JSON.stringify(b.draft).length>45000)throw Error('Invalid draft');
+    Object.assign(data,pack(draftRef.path,{draft:b.draft}));
+   }
+   tx.set(draftRef,data);log(tx,b.action,null);return {version:data.version};
+  });
+ }
  if(agendaActions.has(b.action))return agendaAction({db,collection:name=>db.collection('clinicalWorkspaces/'+uid+'/'+name),check,at,synthetic:false,audit:(tx,action,extra)=>log(tx,action,extra.patientId,extra),requirePatient:async(tx,patientId,active)=>{if(!id(patientId))throw Error('Invalid patient');const p=await tx.get(collection.doc(patientId));if(!p.exists||!sameWorkspace(p.data(),(await tx.get(app)).data(),uid)||active&&p.data().status!=='active')throw Error('Forbidden');}},b);
  if(b.action==='list'){const [mine,local]=await check();let q=collection.orderBy('createdAt','desc');
  if(b.after){if(!id(b.after))throw Error('Invalid cursor');const cursor=await collection.doc(b.after).get();if(!cursor.exists||cursor.data().ownerUid!==uid)throw Error('Invalid cursor');q=q.startAfter(cursor)}
- const own=await q.limit(101).get();const inbox=await db.collection('clinicalWorkspaces/'+uid+'/incomingShares').limit(200).get();const shared=[];for(const entry of inbox.docs){const x=entry.data();if(x.active!==true||!id(x.ownerUid)||!id(x.patientId))continue;const p=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId).get(),g=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId+'/shares/'+uid).get();const w=await db.doc('productionProfessionalWorkspaces/'+x.ownerUid).get(),a=await db.doc('productionProfessionalApplications/'+x.ownerUid).get();if(p.exists&&currentGrant(g,uid,mine,local,a,w,x.ownerUid,at())&&sameWorkspace(p.data(),a.data(),x.ownerUid))shared.push({id:p.id,ownerUid:x.ownerUid,name:unpack(p.ref.path,p.data()).name,status:p.data().status,shared:true});}const page=own.docs.slice(0,100);return {patients:page.filter(x=>sameWorkspace(x.data(),mine.data(),uid)).map(x=>({id:x.id,ownerUid:uid,name:unpack(x.ref.path,x.data()).name,status:x.data().status})),shared:b.after?[]:shared,next:own.docs.length>100?page.at(-1).id:null};}
- if(b.action==='create'){const data=patientFields(b,now()),ref=collection.doc();return db.runTransaction(async tx=>{const [mine]=await check(tx);tx.create(ref,{...pack(ref.path,data),clinicId:mine.data().clinic?.id||null,ownerUid:uid,status:'active',createdAt:at(),updatedAt:at(),version:0});log(tx,'patient_created',ref.id);return {id:ref.id};});}
+ const own=await q.limit(101).get();const inbox=await db.collection('clinicalWorkspaces/'+uid+'/incomingShares').limit(200).get();const shared=[];for(const entry of inbox.docs){const x=entry.data();if(x.active!==true||!id(x.ownerUid)||!id(x.patientId))continue;const p=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId).get(),g=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId+'/shares/'+uid).get();const w=await db.doc('productionProfessionalWorkspaces/'+x.ownerUid).get(),a=await db.doc('productionProfessionalApplications/'+x.ownerUid).get();if(p.exists&&currentGrant(g,uid,mine,local,a,w,x.ownerUid,at())&&sameWorkspace(p.data(),a.data(),x.ownerUid))shared.push({id:p.id,ownerUid:x.ownerUid,name:unpack(p.ref.path,p.data()).name,status:p.data().status,shared:true});}const page=own.docs.slice(0,100);return {patients:page.filter(x=>sameWorkspace(x.data(),mine.data(),uid)).map(x=>{const p=unpack(x.ref.path,x.data());return {id:x.id,ownerUid:uid,name:p.name,preferredName:p.preferredName||'',birthDate:p.birthDate,phone:p.phone||p.whatsapp||'',status:p.status}}),shared:b.after?[]:shared,next:own.docs.length>100?page.at(-1).id:null};}
+ if(b.action==='create'){
+  const data=intake(b,now()),ref=collection.doc();
+  return db.runTransaction(async tx=>{
+   const [mine]=await check(tx),clinic=mine.data().clinic?.id||null;
+   const prior=(await tx.get(draftRef)).data();
+   if(b.requestId&&prior?.requestId===b.requestId&&prior.clinic===clinic)return {id:prior.patientId};
+   if(b.draftVersion!==undefined&&b.draftVersion!==(prior?.version||0))throw Error('Invalid version');
+   await reserve(tx,db,uid,clinic,ref.id,data.patient,null,b.distinct);
+   saveNew(tx,ref,uid,clinic,data,at());
+   if(b.draftVersion!==undefined)tx.set(draftRef,{version:b.draftVersion+1,clinic,requestId:id(b.requestId)?b.requestId:null,patientId:ref.id});
+   log(tx,'patient_created',ref.id);return {id:ref.id};
+  });
+ }
  if(!id(b.patientId))throw Error('Invalid patient');
  const owner=b.ownerUid===undefined?uid:b.ownerUid;if(!id(owner))throw Error('Invalid owner');
  const ref=db.doc('clinicalWorkspaces/'+owner+'/patients/'+b.patientId);
@@ -77,7 +110,7 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
 
  if(owner!==uid)throw Error('Forbidden');
  if(b.action==='consent_list'){return db.runTransaction(async tx=>{await permission(tx);const q=await tx.get(ref.collection('consents').orderBy('createdAt','desc').limit(100));log(tx,'consent_read',b.patientId);return {terms:q.docs.map(x=>({id:x.id,...x.data()}))};});}
- if(b.action==='consent_create'){return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const a=await tx.get(app);const prof=a.data();let signer=p.name,person=p;const signerType=b.signerType;if(signerType==='guardian'){if(!id(b.guardianId))throw Error('Invalid signer');const g=await tx.get(ref.collection('guardians').doc(b.guardianId));if(!g.exists||unpack(g.ref.path,g.data()).legalRepresentative!==true)throw Error('Invalid signer');person=unpack(g.ref.path,g.data());signer=person.name;}else{const day=at().slice(0,10);const age=+day.slice(0,4)-+p.birthDate.slice(0,4)-(day.slice(5)<p.birthDate.slice(5)?1:0);if(age<18)throw Error('Invalid signer');}const data=consentFields({...b,cpf:person.cpf,address:person.address,phone:person.phone,place:p.city,date:at().slice(0,10)});const r=ref.collection('consents').doc();tx.create(r,{...data,signer,patientName:p.name,birthDate:p.birthDate,professionalName:prof.name||prof.displayName||'',professionalCouncil:[prof.council,prof.registration,prof.region].filter(Boolean).join(' '),templateVersion:consentVersion,clauses,status:'pending_signature',createdAt:at(),authorUid:uid});log(tx,'consent_created',b.patientId,{consentId:r.id});return {id:r.id};});}
+ if(b.action==='consent_create'){return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const a=await tx.get(app);const prof=a.data();let signer=p.name,person=p;const signerType=b.signerType;if(signerType==='guardian'){if(!id(b.guardianId))throw Error('Invalid signer');const g=await tx.get(ref.collection('guardians').doc(b.guardianId));if(!g.exists||unpack(g.ref.path,g.data()).legalRepresentative!==true||g.data().active===false)throw Error('Invalid signer');person=unpack(g.ref.path,g.data());signer=person.name;}else{const day=at().slice(0,10);const age=+day.slice(0,4)-+p.birthDate.slice(0,4)-(day.slice(5)<p.birthDate.slice(5)?1:0);if(age<18)throw Error('Invalid signer');}const data=consentFields({...b,cpf:person.cpf,address:person.address,phone:person.phone,place:p.city,date:at().slice(0,10)});const r=ref.collection('consents').doc();tx.create(r,{...data,signer,patientName:p.name,birthDate:p.birthDate,professionalName:prof.name||prof.displayName||'',professionalCouncil:[prof.council,prof.registration,prof.region].filter(Boolean).join(' '),templateVersion:consentVersion,clauses,status:'pending_signature',createdAt:at(),authorUid:uid});log(tx,'consent_created',b.patientId,{consentId:r.id});return {id:r.id};});}
  if(b.action==='consent_attach'){if(!id(b.consentId)||typeof b.pdf!=='string'||b.pdf.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.pdf))throw Error('Invalid PDF');const bytes=Buffer.from(b.pdf,'base64');if(bytes.length>2000000||bytes.subarray(0,5).toString()!=='%PDF-'||!bytes.subarray(-2048).toString().includes('%%EOF'))throw Error('Invalid PDF');const hash=createHash('sha256').update(bytes).digest('hex');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||x.data().status!=='pending_signature'||x.data().attachment)throw Error('Invalid status');const chunks=[];for(let i=0;i<bytes.length;i+=300000){const part=r.collection('signedPdf').doc(String(chunks.length));tx.create(part,{bytes:bytes.subarray(i,i+300000)});chunks.push(part.id);}tx.update(r,{attachment:{hash,size:bytes.length,chunks,uploadedAt:at(),uploadedBy:uid}});log(tx,'consent_pdf_attached',b.patientId,{consentId:r.id,hash});return {ok:true};});}
  if(b.action==='consent_download'){if(!id(b.consentId))throw Error('Invalid consent');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||!x.data().attachment)throw Error('Invalid consent');const a=x.data().attachment;const parts=await Promise.all(a.chunks.map(k=>tx.get(r.collection('signedPdf').doc(k))));const bytes=Buffer.concat(parts.map(p=>Buffer.from(p.data().bytes)));if(bytes.length!==a.size||createHash('sha256').update(bytes).digest('hex')!==a.hash)throw Error('Invalid PDF');log(tx,'consent_pdf_downloaded',b.patientId,{consentId:r.id});return {pdf:bytes.toString('base64')};});}
  if(b.action==='consent_status'){if(!id(b.consentId)||!['signed','revoked'].includes(b.status)||b.confirmed!==true)throw Error('Invalid consent');const reference=str(b.reference,250,true);return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||b.status==='signed'&&(x.data().status!=='pending_signature'||!x.data().attachment)||b.status==='revoked'&&x.data().status!=='signed')throw Error('Invalid status');tx.update(r,{status:b.status,[b.status+'At']:at(),[b.status+'Reference']:reference,[b.status+'By']:uid});log(tx,'consent_'+b.status,b.patientId,{consentId:r.id});return {ok:true};});}
@@ -88,10 +121,36 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
  }
  return {ready:p.status==='active'&&therapyReady(docs,p)};});}
  if(b.action==='update'||b.action==='status'){return db.runTransaction(async tx=>{const p=await permission(tx);if(b.version!==p.version)throw Error('Invalid version');const patch=b.action==='update'?patientFields(b,now()):states.includes(b.status)?{status:b.status}:null;if(!patch)throw Error('Invalid status');if(b.action==='update'){
+    if(minor(patch.birthDate,now())){
+     const existing=await tx.get(ref.collection('guardians').limit(30));
+     if(!existing.docs.some(x=>{const g=unpack(x.ref.path,x.data());return g.active!==false&&g.legalRepresentative}))throw Error('Invalid minor');
+    }
+    await reserve(tx,db,uid,p.clinicId||null,b.patientId,patch,p,b.distinct);
     tx.create(ref.collection('versions').doc(String(p.version)),{...pack(ref.path+'/versions/'+p.version,p),changedAt:at(),authorUid:uid});
     tx.set(ref,{...pack(ref.path,patch),ownerUid:uid,clinicId:p.clinicId||null,createdAt:p.createdAt,status:p.status,version:p.version+1,updatedAt:at(),lastRecordAt:p.lastRecordAt||null});
    }else tx.update(ref,{...patch,version:p.version+1,updatedAt:at()});log(tx,b.action,b.patientId,{priorVersion:p.version,...(b.action==='status'?{previousStatus:p.status,nextStatus:b.status}:{})});return {ok:true};});}
- if(b.action==='guardian_add'){const g=guardianFields(b);return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const r=ref.collection('guardians').doc();tx.create(r,{...pack(r.path,g),createdAt:at(),authorUid:uid});log(tx,'guardian_added',b.patientId,{guardianId:r.id});return {ok:true};});}
+ if(['guardian_add','guardian_update','guardian_archive'].includes(b.action)){
+  const adding=b.action==='guardian_add',archive=b.action==='guardian_archive';
+  if(!adding&&!id(b.guardianId))throw Error('Invalid guardian');
+  return db.runTransaction(async tx=>{
+   const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');
+   const group=ref.collection('guardians'),all=await tx.get(group.limit(30));
+   if(adding&&all.docs.length>=30)throw Error('Invalid guardian');
+   const r=adding?group.doc():group.doc(b.guardianId),old=all.docs.find(x=>x.id===r.id);
+   if(!adding&&(!old||(old.data().version||0)!==b.version))throw Error('Invalid version');
+   const before=old?unpack(r.path,old.data()):null;
+   const g=archive?before:guardianFields(b);
+   const others=all.docs.filter(x=>x.id!==r.id).map(x=>unpack(x.ref.path,x.data())).filter(x=>x.active!==false);
+   if(!archive&&g.cpf&&(p.cpf===g.cpf||others.some(x=>x.cpf===g.cpf)))throw Error('Invalid cpf');
+   if((archive||!g.legalRepresentative)&&minor(p.birthDate,now())&&!others.some(x=>x.legalRepresentative))throw Error('Invalid minor');
+   if(old){
+    const prev=r.collection('versions').doc(String(b.version));tx.create(prev,pack(prev.path,before));
+   }
+   const data=archive?guardianFields(before):g;
+   tx.set(r,{...pack(r.path,data),createdAt:before?.createdAt||at(),updatedAt:at(),authorUid:uid,version:adding?0:b.version+1,active:!archive});
+   log(tx,b.action,b.patientId,{guardianId:r.id});return {ok:true};
+  });
+ }
  if(['draft_get','draft_save','record_add'].includes(b.action)){
   const final=b.action==='record_add';
   const data=clinicalFields(b,!final);
@@ -139,5 +198,4 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
  throw Error('Invalid action');
  };
 }
-
 

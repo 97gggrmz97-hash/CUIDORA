@@ -67,13 +67,29 @@ async function run(){
   await call('revoke',{patientId,recipientUid:'peer'});
   await assert.rejects(invoke('peer',{action:'detail',patientId,ownerUid:'one'}),/Forbidden/);
   report('CLINICAL_ROLES_CLINICS_REVOKE_OK');
-  stage='backup';
+  stage='backup-key';
   const key=Buffer.from(process.env.BACKUP_ENCRYPTION_KEY||'','base64');
   const source={synthetic:true,patient:d.patient,guardians:d.guardians,records:d.records};
-  blob=await put('homologation/clinical-'+randomUUID()+'.json',JSON.stringify(seal(source,key)),{access:'private',contentType:'application/json'});
-  const download=await get(blob.url,{access:'private',useCache:false});
-  if(download?.statusCode!==200)throw Error('read');
-  const restored=restore(JSON.parse(await new Response(download.stream).text()),key);
+  const encrypted=JSON.stringify(seal(source,key));
+  stage='isolated-restore';
+  const isolated=db.doc('isolated/'+id);
+  await isolated.create(pack(isolated.path,restore(JSON.parse(encrypted),key)));
+  assert.deepEqual(unpack(isolated.path,(await isolated.get()).data()),source);
+  report('ISOLATED_FIRESTORE_RESTORE_OK');
+  stage='blob-put';
+  blob=await put('homologation/clinical-'+randomUUID()+'.json',encrypted,{access:'private',contentType:'application/json',token:process.env.BLOB_READ_WRITE_TOKEN});
+  stage='blob-read';
+  let restored;
+  for(const delay of [0,1200,3000]){
+   if(delay)await new Promise(done=>setTimeout(done,delay));
+   const download=await get(blob.pathname,{access:'private',useCache:false,token:process.env.BLOB_READ_WRITE_TOKEN});
+   if(download?.statusCode===200){
+    stage='decrypt';
+    restored=restore(JSON.parse(await new Response(download.stream).text()),key);break;
+   }
+  }
+  assert(restored);
+  stage='restore-commit';
   const dest=db.doc('recovered/'+id);
   await dest.create(pack(dest.path,restored));
   assert.deepEqual(unpack(dest.path,(await dest.get()).data()),source);
@@ -85,4 +101,4 @@ async function run(){
   report('CLINICAL_FIXTURES_REMOVED');
  }
 }
-run().catch(e=>{report('FAILED '+stage+' '+String(e.code||'unknown').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,60));process.exitCode=1});
+run().catch(e=>{report('FAILED '+stage+' '+String(e.code||e.constructor?.name||'unknown').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,60));if(/Invalid key/.test(e.message))report('INVALID_BACKUP_KEY');if(/private access|private store/i.test(e.message))report('PRIVATE_STORAGE_UNAVAILABLE');if(/token|unauthorized/i.test(e.message))report('STORAGE_AUTH_REQUIRED');process.exitCode=1});

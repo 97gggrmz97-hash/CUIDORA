@@ -1,0 +1,88 @@
+// Scoped Firestore integration test with fictitious users and simulated authentication.
+// No real account is provisioned and no production workspace is enabled.
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {initializeApp,cert,deleteApp} from 'firebase-admin/app';
+import {getFirestore} from 'firebase-admin/firestore';
+import {put,get,del} from '@vercel/blob';
+import {patientService} from '../modules/enrollment/patient-records.mjs';
+import {pack,unpack} from '../modules/enrollment/clinical-storage.mjs';
+import {seal,restore} from '../backup/crypto.mjs';
+const report=value=>console.log('CUIDORA_CHECK '+value);
+let stage='config';
+async function run(){
+ if(process.env.VERCEL_ENV!=='production')return;
+ const config=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');
+ if(config.project_id!=='cuidora-99c77')throw Error();
+ const app=initializeApp({credential:cert(config),projectId:config.project_id},'clinical-integration');
+ const fs=getFirestore(app),root=fs.collection('clinicalValidation').doc(randomUUID());
+ const db={doc:path=>fs.doc(root.path+'/'+path),collection:path=>fs.collection(root.path+'/'+path),runTransaction:fn=>fs.runTransaction(fn)};
+ const auth={verifyIdToken:async uid=>({uid,email:uid+'@example.invalid',email_verified:true,firebase:{sign_in_second_factor:'simulated'}}),
+ getUser:async uid=>({uid,email:uid+'@example.invalid',emailVerified:true}),getUserByEmail:async email=>auth.getUser(email.split('@')[0])};
+ let blob;
+ try{
+  stage='prepare';
+  for(const [uid,clinic,role] of [['one','A','professional'],['two','B','professional'],['desk','A','reception'],['peer','A','professional']]){
+   await db.doc('productionProfessionalApplications/'+uid).create({environment:'production',uid,email:uid+'@example.invalid',displayName:'Fictício '+uid,status:'approved',clinic:{id:clinic,role}});
+   await db.doc('productionProfessionalWorkspaces/'+uid).create({ownerUid:uid,environment:'production',clinicalEnabled:true});
+  }
+  const invoke=patientService({auth,db,enabled:true});
+  const call=(action,b={})=>invoke('one',{action,...b});
+  stage='create';
+  const {id}=await call('create',{name:'Paciente fictício',birthDate:'2018-03-15'});
+  const patientId=id,base={patientId},patient=db.doc('clinicalWorkspaces/one/patients/'+id);
+  assert(!(await patient.get()).data().name);
+  assert.equal((await call('list')).patients[0].name,'Paciente fictício');
+  await call('guardian_add',{patientId,name:'Responsável teste',phone:'0000000000',relationship:'Teste',legalRepresentative:true});
+  stage='autosave';
+  const a={patientId,kind:'anamnesis',session:{date:'2026-01-01'},fields:{complaint:'Fictícia',question_child_0_6:'Não se aplica'},version:0,requestId:randomUUID()};
+  assert.equal((await call('draft_save',a)).version,1);
+  assert.equal((await call('draft_save',a)).version,1);
+  await assert.rejects(call('draft_save',{...a,requestId:randomUUID()}),/Invalid version/);
+  const reload=patientService({auth,db,enabled:true});
+  assert.equal((await reload('one',{...base,kind:'anamnesis',action:'draft_get'})).draft.fields.question_child_0_6,'Não se aplica');
+  assert.equal((await call('detail',base)).records.length,0);
+  stage='finalize';
+  const finish={...a,version:1,requestId:randomUUID(),confirmed:true};
+  const final=await call('record_add',finish);
+  assert.equal((await call('record_add',finish)).recordId,final.recordId);
+  assert.equal((await call('draft_get',a)).draft,null);
+  await call('record_add',{...finish,supersedes:final.recordId,version:0,requestId:randomUUID(),fields:{complaint:'Complemento fictício'}});
+  const evolution={patientId,kind:'evolution',version:0,requestId:randomUUID(),session:{date:'2026-01-02',start:'13:00',end:'13:45'},fields:{observations:'Atividade teste',progress:'Exemplo'},confirmed:true};
+  await call('record_add',evolution);
+  const d=await reload('one',{action:'detail',patientId});
+  assert.equal(d.records.length,3);assert.equal(d.guardians.length,1);
+  assert.equal(d.records[0].session.end,'13:45');assert.equal(d.records[1].supersedes,final.recordId);
+  assert.equal(d.records[2].fields.complaint,'Fictícia');
+  assert.equal((await call('history',{patientId,after:d.records[0].id})).records.length,2);
+  report('CLINICAL_CREATE_DRAFT_RELOAD_FINALIZE_HISTORY_OK');
+  stage='isolation';
+  for(const uid of ['two','desk','peer'])await assert.rejects(invoke(uid,{action:'detail',patientId,ownerUid:'one'}),/Forbidden/);
+  const grant={patientId,reference:'Teste fictício',confirmed:true,days:1};
+  await assert.rejects(call('share',{...grant,email:'two@example.invalid'}),/Invalid recipient/);
+  await call('share',{...grant,email:'peer@example.invalid'});
+  const shared=await invoke('peer',{action:'detail',patientId,ownerUid:'one'});
+  assert(shared.readOnly);assert.equal(shared.guardians.length,0);
+  await assert.rejects(invoke('peer',{...evolution,ownerUid:'one',action:'record_add'}),/Forbidden/);
+  await call('revoke',{patientId,recipientUid:'peer'});
+  await assert.rejects(invoke('peer',{action:'detail',patientId,ownerUid:'one'}),/Forbidden/);
+  report('CLINICAL_ROLES_CLINICS_REVOKE_OK');
+  stage='backup';
+  const key=Buffer.from(process.env.BACKUP_ENCRYPTION_KEY||'','base64');
+  const source={synthetic:true,patient:d.patient,guardians:d.guardians,records:d.records};
+  blob=await put('homologation/clinical-'+randomUUID()+'.json',JSON.stringify(seal(source,key)),{access:'private',contentType:'application/json'});
+  const download=await get(blob.url,{access:'private',useCache:false});
+  if(download?.statusCode!==200)throw Error('read');
+  const restored=restore(JSON.parse(await new Response(download.stream).text()),key);
+  const dest=db.doc('recovered/'+id);
+  await dest.create(pack(dest.path,restored));
+  assert.deepEqual(unpack(dest.path,(await dest.get()).data()),source);
+  report('CLINICAL_SAMPLE_PRIVATE_RESTORE_OK');
+ }finally{
+  const cleanup=await Promise.allSettled([fs.recursiveDelete(root),...(blob?[del(blob.url)]:[])]);
+  await deleteApp(app);
+  if(cleanup.some(x=>x.status==='rejected'))throw Error('cleanup');
+  report('CLINICAL_FIXTURES_REMOVED');
+ }
+}
+run().catch(e=>{report('FAILED '+stage+' '+String(e.code||'unknown').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,60));process.exitCode=1});

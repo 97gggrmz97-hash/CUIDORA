@@ -38,9 +38,9 @@ export async function deliver({db,auth},ref,send=fetch,now=Date.now()){
   else if(r.status===429)await ref.update({firstAttempt:null});
  }catch{/* Retain the retry time. Never log recipients, keys or mail bodies. */}
 }
-export async function drain(deps){
+export async function drain(deps,batch=15){
  if(!ready())return;
  const now=new Date().toISOString();
- const jobs=await deps.db.collection(collection).where('due','<=',now).orderBy('due').limit(15).get();
+ const jobs=await deps.db.collection(collection).where('due','<=',now).orderBy('due').limit(batch).get();
  for(const d of jobs.docs)await deliver(deps,d.ref);
 }

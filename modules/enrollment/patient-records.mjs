@@ -18,7 +18,7 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
  const u=await auth.getUser(c.uid);if(u.disabled||!u.emailVerified||u.email!==c.email||u.customClaims?.cuidora_tenant_id||u.customClaims?.cuidora_role)throw Error('Forbidden');
  const uid=c.uid,app=db.doc('productionProfessionalApplications/'+uid),space=db.doc('productionProfessionalWorkspaces/'+uid);
  const get=(r,tx)=>tx?tx.get(r):r.get();
- async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!a.exists||a.data().status!=='approved'||a.data().environment!=='production'||a.data().email!==u.email||!w.exists||w.data().ownerUid!==uid||w.data().environment!=='production'||w.data().clinicalEnabled!==true)throw Error('Forbidden');}
+ async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!a.exists||a.data().status!=='approved'||a.data().environment!=='production'||a.data().email!==u.email||!w.exists||w.data().ownerUid!==uid||(w.data().sessionAfter&&(!c.auth_time||c.auth_time<=w.data().sessionAfter||!c.firebase?.sign_in_second_factor))||w.data().environment!=='production'||w.data().clinicalEnabled!==true)throw Error('Forbidden');}
  await check();
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
  const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
@@ -45,4 +45,5 @@ export function patientService({auth,db,enabled=false,now=()=>new Date()}){
  throw Error('Invalid action');
  };
 }
+
 

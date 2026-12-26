@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {management} from './management.mjs';
+import {details} from './details.mjs';
+import {enrollment} from './store.mjs';
+const profile={displayName:'Teste',profession:'Fonoaudiologia',council:'CRFA',region:'6',state:'ES',registration:'123',areas:['Voz'],locations:[{city:'Vitória',state:'ES'}],acknowledged:true};
+async function setup(){
+ const data=new Map();let seq=0;
+ const doc=path=>({path,get:async()=>({exists:data.has(path),data:()=>structuredClone(data.get(path))})});
+ const write=(r,v)=>data.set(r.path,v);
+ const db={doc,collection:path=>({doc:()=>doc(path+'/'+(++seq))}),runTransaction:async fn=>fn({get:r=>r.get(),create:write,set:write,delete:r=>data.delete(r.path),update:(r,v)=>write(r,{...data.get(r.path),...v})})};
+ const auth={verifyIdToken:async uid=>({uid,email:uid+'@example.test',email_verified:true}),getUser:async uid=>({email:uid+'@example.test',emailVerified:true})};
+ const submit=enrollment({auth,db});
+ for(const uid of ['one','two'])await submit(uid,{action:'submit',profile});
+ const run=management({auth,db,ownerUid:'owner'});
+ const me=(uid='one')=>run(uid,{action:'my_profile'});
+ const admin=(action,revision,params={})=>run('owner',{action,revision,uid:'one',reference:'Manual',reason:'Motivo de teste',...params});
+ return {data,run,admin,me};
+}
+test('correction, rejection, resubmission, stale review and duplicate license',async()=>{
+ const {run,admin,me}=await setup();
+ await assert.rejects(admin('correct',0,{reason:''}));
+ await admin('correct',0);
+ assert.equal((await me()).history[0].reason,'Motivo de teste');
+ await run('one',{action:'edit',revision:1,profile});
+ await assert.rejects(admin('approve',0),/revision/);
+ await admin('reject',2);
+ await run('one',{action:'edit',revision:3,profile});
+ await admin('approve',4);
+ await assert.rejects(admin('approve',0,{uid:'two'}),/duplicate/);
+ assert.equal((await me('two')).status,'pending');
+ await run('one',{action:'edit',revision:5,profile:{...profile,displayName:'Alterado',registration:'345'}});
+ assert.equal((await me()).displayName,'Teste');
+ await admin('approve',6);
+ assert.equal((await me()).displayName,'Alterado');
+ await admin('approve',0,{uid:'two'});
+});
+test('clinic consent, isolation, no self elevation, suspension and reactivation',async()=>{
+ const {run,admin,me,data}=await setup();
+ await admin('approve',0);
+ await assert.rejects(run('one',{action:'enable',uid:'one',revision:1}));
+ await assert.rejects(admin('enable',1));
+ await admin('invite',1,{clinicId:'es',name:'Clínica teste'});
+ assert.equal((await me()).clinic,null);
+ await assert.rejects(run('two',{action:'join',uid:'one',revision:2}));
+ await run('one',{action:'join',revision:2});
+ assert.equal((await me()).clinic.role,'professional');
+ await admin('suspend',3);
+ await assert.rejects(run('one',{action:'edit',profile,revision:4}));
+ await admin('restore',4);
+ const w=data.get('productionProfessionalWorkspaces/one');
+ assert.equal(w.clinicalEnabled,false);assert.equal(w.grantEpoch,2);
+ await run('one',{action:'leave',revision:5});
+ assert.equal((await me()).clinic,null);
+ assert.equal((await me('two')).history.length,0);
+});
+test('optional details and private files fail closed',async()=>{
+ assert.throws(()=>details({cpf:'123'}));
+ assert.throws(()=>details({modes:['admin']}));
+ assert.deepEqual(details({modes:['Online','Online']}),{modes:['Online']});
+ const {run}=await setup();
+ await assert.rejects(run('two',{action:'view_asset',uid:'one',kind:'proof'}));
+ await assert.rejects(run('one',{action:'asset',kind:'proof',image:'bad'}));
+});

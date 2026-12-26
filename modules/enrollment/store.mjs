@@ -1,3 +1,4 @@
+import {details} from './details.mjs';
 const professions={Fonoaudiologia:'CRFA',Medicina:'CRM',Psicologia:'CRP',Fisioterapia:'CREFITO',Enfermagem:'COREN',Nutrição:'CRN',Odontologia:'CRO','Terapia ocupacional':'CREFITO'};
 const states='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
 const uidValid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
@@ -13,7 +14,7 @@ export function profile(p){
  const areas=[...new Set(p.areas.map(a=>a.trim()))];
  const specialty=typeof p.specialty==='string'?p.specialty.trim():'';
  if(specialty.length>160||p.acknowledged!==true)throw Error('Invalid profile');
- return {displayName,profession,council,registration,region,state,locations,areas,specialty,schemaVersion:2};
+ return {displayName,profession,council,registration,region,state,locations,areas,specialty,extras:details(p.extras,process.env.CUIDORA_PRIVATE_REGISTRATION==='true'),schemaVersion:3};
 }
 export function enrollment({auth,db,now=()=>new Date()}){
  return async function submit(token,body){
@@ -28,3 +29,4 @@ export function enrollment({auth,db,now=()=>new Date()}){
  return db.runTransaction(async tx=>{const old=await tx.get(ref);if(old.exists)return {status:old.data().status};tx.create(ref,{...p,uid:claims.uid,email:user.email,status:'pending',environment:'production',privacyVersion:'2026-12-15',createdAt:now().toISOString()});return {status:'pending'};});
  };
 }
+

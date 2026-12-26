@@ -1,33 +1,138 @@
+import {profile} from './store.mjs';
 const valid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
+const deny=()=>{throw Error('Forbidden')};
+const invalid=()=>{throw Error('Invalid action')};
+function required(x,n=500){
+ if(typeof x!=='string'||!x.trim()||x.length>n)invalid();
+ return x.trim();
+}
+const licenseKey=p=>[p.council,p.region,p.registration].map(x=>String(x||'').normalize('NFKD').replace(/[^a-zA-Z0-9]/g,'').toUpperCase()).join('_');
+const fields='displayName profession council registration region state locations areas specialty extras'.split(' ');
+const pick=p=>Object.fromEntries(fields.filter(k=>p[k]!=null).map(k=>[k,p[k]]));
+const notices={enable:'Atendimento clínico liberado',disable:'Atendimento clínico desativado',approve:'Cadastro aprovado',reject:'Solicitação recusada',correct:'Correção solicitada',suspend:'Acesso suspenso',restore:'Acesso reativado',edit:'Dados enviados para análise',invite:'Convite de clínica recebido',join:'Vínculo confirmado',leave:'Vínculo encerrado',decline:'Convite recusado',remove:'Vínculo ou convite removido'};
 export function management({auth,db,ownerUid,now=()=>new Date()}){
- return async (token,body)=>{
+ return async (token,b)=>{
  let c;try{c=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
- if(!valid(c.uid)||c.email_verified!==true)throw Error('Forbidden');
- const user=await auth.getUser(c.uid);if(user.disabled||!user.emailVerified||user.email!==c.email)throw Error('Forbidden');
- const app=db.doc('productionProfessionalApplications/'+c.uid);
- if(body.action==='my_profile'){
-  const a=await app.get();if(!a.exists||a.data().email!==user.email)throw Error('Forbidden');
-  const p=a.data();const w=await db.doc('productionProfessionalWorkspaces/'+c.uid).get();return {status:p.status,displayName:p.displayName,profession:p.profession,council:p.council,registration:p.registration,region:p.region,locations:p.locations,areas:p.areas,clinicalEnabled:process.env.CUIDORA_REAL_CLINICAL_ENABLED==='true'&&w.exists&&w.data().ownerUid===c.uid&&w.data().environment==='production'&&w.data().clinicalEnabled===true};
+ if(!valid(c.uid)||c.email_verified!==true)deny();
+ const user=await auth.getUser(c.uid);
+ if(user.disabled||!user.emailVerified||user.email!==c.email)deny();
+ const privateAllowed=process.env.CUIDORA_PRIVATE_REGISTRATION==='true';
+ const clinicalReady=process.env.CUIDORA_REAL_CLINICAL_ENABLED==='true'&&process.env.CUIDORA_CLINICAL_REVIEWED==='true';
+ const admin=valid(ownerUid)&&c.uid===ownerUid;
+ const action=b.action;
+ const application=uid=>db.doc('productionProfessionalApplications/'+uid);
+ const workspace=uid=>db.doc('productionProfessionalWorkspaces/'+uid);
+ const mine=application(c.uid);
+ const publicData=p=>({...pick(p),email:p.email,status:p.status,revision:p.revision||0,
+  review:p.review||null,proposal:p.proposal||null,history:p.history||[],clinic:p.clinic||null,invitation:p.invitation||null,assets:p.assets||{}});
+ if(action==='my_profile'){
+  const a=await mine.get();if(!a.exists||a.data().email!==user.email)deny();
+  const p=a.data(),w=await workspace(c.uid).get();
+  return {...publicData(p),privateAllowed,clinicalEnabled:p.status==='approved'&&process.env.CUIDORA_REAL_CLINICAL_ENABLED==='true'&&w.exists&&w.data().ownerUid===c.uid&&w.data().environment==='production'&&w.data().clinicalEnabled===true};
  }
- if(!valid(ownerUid)||c.uid!==ownerUid)throw Error('Forbidden');
- if(body.action==='list'){
-  const snap=await db.collection('productionProfessionalApplications').limit(100).get();
-  return {applications:snap.docs.map(d=>{const p=d.data();return {uid:d.id,displayName:p.displayName,email:p.email,profession:p.profession,council:p.council,registration:p.registration,region:p.region,state:p.state,locations:p.locations,areas:p.areas,specialty:p.specialty,status:p.status};})};
+ if(action==='list'){
+  if(!admin)deny();
+  let q=db.collection('productionProfessionalApplications');
+  if(b.after){if(!valid(b.after))invalid();const last=await application(b.after).get();if(!last.exists)invalid();q=q.startAfter(last)}
+  const snap=await q.limit(100).get();
+  return {clinicalReady,privateAllowed,applications:snap.docs.map(d=>({...publicData(d.data()),uid:d.id})),next:snap.docs.length===100?snap.docs.at(-1).id:null};
  }
- if(body.action!=='approve'||!valid(body.uid)||body.uid===c.uid||typeof body.reference!=='string'||!body.reference.trim()||body.reference.length>160)throw Error('Invalid action');
- const target=await auth.getUser(body.uid);if(target.disabled||!target.emailVerified||target.customClaims?.cuidora_role||target.customClaims?.cuidora_tenant_id)throw Error('Forbidden');
- const ref=db.doc('productionProfessionalApplications/'+body.uid),workspace=db.doc('productionProfessionalWorkspaces/'+body.uid);
+ const self=['edit','join','leave','decline','asset'].includes(action);
+ if(!self&&(!admin||!valid(b.uid)||b.uid===c.uid))deny();
+ const uid=self?c.uid:b.uid;
+ const ref=application(uid),space=workspace(uid);
+ if(['view_asset','asset'].includes(action)&&!privateAllowed)throw Error('Invalid private');
+ if(action==='view_asset'){
+  const a=await ref.get();
+  if(!a.exists||b.kind!=='proof')deny();
+  const f=await refFile(db,uid,b.kind).get();
+  if(!f.exists)invalid();
+  return {image:f.data().image};
+ }
+ if(!Object.hasOwn(notices,action)&&action!=='asset')invalid();
+ const target=self?user:await auth.getUser(uid);
+ if(!['suspend','remove','reject'].includes(action)&&(target.disabled||!target.emailVerified||target.customClaims?.cuidora_role||target.customClaims?.cuidora_tenant_id))deny();
  return db.runTransaction(async tx=>{
-  const a=await tx.get(ref),w=await tx.get(workspace);
-  if(!a.exists||a.data().environment!=='production'||a.data().email!==target.email||a.data().status!=='pending'||w.exists)throw Error('Invalid action');
-  const p=a.data(),at=now().toISOString();
-  const licenseKey=[p.council,p.region,p.registration].map(x=>String(x||'').normalize('NFKD').replace(/[^a-zA-Z0-9]/g,'').toUpperCase()).join('_');
-  const license=db.doc('productionProfessionalLicenses/'+licenseKey),l=await tx.get(license);if(l.exists)throw Error('Invalid duplicate');
-  tx.create(license,{uid:body.uid,createdAt:at});
-  tx.create(workspace,{ownerUid:body.uid,environment:'production',kind:'individual',clinicalEnabled:false,createdAt:at});
-  tx.update(ref,{status:'approved',approvedAt:at,approvedBy:c.uid,verificationReference:body.reference.trim()});
-  tx.create(db.collection('productionProfessionalAudit').doc(),{actorUid:c.uid,targetUid:body.uid,action:'approve',at});
-  return {status:'approved',clinicalEnabled:false};
+  const a=await tx.get(ref),w=await tx.get(space);
+  if(!a.exists||a.data().environment!=='production'||a.data().email!==target.email)deny();
+  const p=a.data(),at=now().toISOString(),rev=p.revision||0;
+  if((b.revision??0)!==rev)throw Error('Invalid revision');
+  const active=p.status==='approved',pending=p.status==='pending'||(active&&p.review==='pending');
+  const patch={revision:rev+1,updatedAt:at};
+  let reason='',notice=notices[action];
+  if(action==='enable'||action==='disable'){
+   if(!active||!w.exists||w.data().ownerUid!==uid||w.data().environment!=='production')deny();
+   if(action==='enable'&&(!clinicalReady||!c.firebase?.sign_in_second_factor||!target.multiFactor?.enrolledFactors?.length||!p.verificationReference||p.review==='pending'))deny();
+   reason=required(b.reason);
+   tx.update(space,{clinicalEnabled:action==='enable',grantEpoch:(w.data().grantEpoch||0)+1,sessionAfter:Math.floor(now().getTime()/1000)});
+  }else if(action==='edit'){
+   if(!['pending','approved','correction','rejected'].includes(p.status))deny();
+   const data=profile(b.profile||{});
+   if(active)Object.assign(patch,{proposal:data,review:'pending'});
+   else Object.assign(patch,data,{status:'pending',review:null,proposal:null});
+  }else if(action==='asset'){
+   if(!['photo','proof','signature'].includes(b.kind)||p.status==='suspended')deny();
+   const file=refFile(db,uid,b.kind);
+   if(b.image===null)tx.delete(file);
+   else{
+    if(typeof b.image!=='string'||b.image.length>350000||!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(b.image))invalid();
+    const bytes=Buffer.from(b.image.split(',')[1],'base64');
+    if(bytes.length<128||bytes.readUInt16BE(bytes.length-2)!==0xffd9)invalid();
+    tx.set(file,{image:b.image,at});
+   }
+   patch.assets={...p.assets,[b.kind]:b.image!==null};
+   notice=b.image===null?'Imagem removida':'Imagem atualizada';
+  }else if(action==='approve'){
+   if(!pending||active!==w.exists)invalid();
+   const reference=required(b.reference,160),data=active?p.proposal:p;
+   if(!data||active&&w.data().ownerUid!==uid)invalid();
+   const license=db.doc('productionProfessionalLicenses/'+licenseKey(data)),l=await tx.get(license);
+   if(l.exists&&l.data().uid!==uid)throw Error('Invalid duplicate');
+   if(active&&licenseKey(data)!==licenseKey(p)){
+    const old=db.doc('productionProfessionalLicenses/'+licenseKey(p)),prev=await tx.get(old);
+    if(!prev.exists||prev.data().uid!==uid)invalid();
+    tx.delete(old);
+   }
+   if(!l.exists)tx.create(license,{uid,createdAt:at});
+   if(!active)tx.create(space,{ownerUid:uid,environment:'production',kind:'individual',clinicalEnabled:false,grantEpoch:0,sessionAfter:0});
+   Object.assign(patch,pick(data),{status:'approved',review:null,proposal:null,approvedAt:at,approvedBy:c.uid,verificationReference:reference});
+  }else if(action==='correct'||action==='reject'){
+   if(!pending)invalid();
+   reason=required(b.reason);
+   const result=action==='correct'?'correction':'rejected';
+   if(active){patch.review=result;notice=action==='correct'?'Corrija a alteração':'Alteração recusada'}
+   else patch.status=result;
+  }else if(action==='suspend'||action==='restore'){
+   if(!w.exists||w.data().ownerUid!==uid||(action==='suspend'?!active:p.status!=='suspended'))invalid();
+   reason=required(b.reason);
+   patch.status=active?'suspended':'approved';
+   tx.update(space,{clinicalEnabled:false,grantEpoch:(w.data().grantEpoch||0)+1,sessionAfter:Math.floor(now().getTime()/1000)});
+  }else{
+   if(!active||!w.exists||w.data().ownerUid!==uid)deny();
+   if(action==='invite'){
+    if(p.clinic||p.invitation||!valid(b.clinicId))invalid();
+    const clinic=db.doc('productionProfessionalClinics/'+b.clinicId),existing=await tx.get(clinic);
+    const name=required(b.name,100);
+    if(existing.exists&&existing.data().name!==name)invalid();
+    if(!existing.exists)tx.create(clinic,{name,createdBy:c.uid,at});
+    patch.invitation={id:b.clinicId,name,role:'professional'};
+   }else if(action==='join'||action==='decline'){
+    if(!p.invitation||p.clinic)invalid();
+    if(action==='join')patch.clinic=p.invitation;
+    patch.invitation=null;
+   }else if(action==='leave'||action==='remove'){
+    if(!p.clinic&&!p.invitation)invalid();
+    if(action==='remove')reason=required(b.reason);
+    patch.clinic=null;patch.invitation=null;
+    tx.update(space,{grantEpoch:(w.data().grantEpoch||0)+1});
+   }else invalid();
+  }
+  const entry={action,notice,reason,at};
+  patch.history=[entry,...(p.history||[])].slice(0,15);
+  tx.update(ref,patch);
+  tx.create(db.collection('productionProfessionalAudit').doc(),{actorUid:c.uid,targetUid:uid,...entry,revision:rev+1,reference:patch.verificationReference||null,clinicId:patch.invitation?.id||p.invitation?.id||p.clinic?.id||null,kind:action==='asset'?b.kind:null});
+  return {status:patch.status||p.status,revision:rev+1,clinicalEnabled:false};
  });
  };
 }
+function refFile(db,uid,kind){return db.doc('productionProfessionalApplications/'+uid+'/privateImages/'+kind)}

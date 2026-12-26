@@ -14,7 +14,7 @@ export async function portalGuest({db,auth,now=()=>new Date()},credential,body){
  const application=db.doc('productionProfessionalApplications/'+uid),workspace=db.doc('productionProfessionalWorkspaces/'+uid);
  const check=async tx=>{
   const [g,a,w]=await Promise.all([read(tx,grant),read(tx,application),read(tx,workspace)]);
-  if(!g.exists||g.data().active!==true||g.data().synthetic!==true||g.data().expiresAt<=now().toISOString()||!a.exists||a.data().status!=='approved'||!w.exists||w.data().ownerUid!==uid||w.data().environment!=='production'||w.data().clinicalEnabled!==false)throw Error('Forbidden');
+  if(!g.exists||g.data().active!==true||g.data().synthetic!==true||g.data().expiresAt<=now().toISOString()||!a.exists||a.data().status!=='approved'||!w.exists||(g.data().grantEpoch||0)!==(w.data().grantEpoch||0)||w.data().ownerUid!==uid||w.data().environment!=='production'||w.data().clinicalEnabled!==false)throw Error('Forbidden');
   return g.data();
  };
  const g=await check();const user=await auth.getUser(uid);if(user.disabled||!user.emailVerified||user.customClaims?.cuidora_role||user.customClaims?.cuidora_tenant_id)throw Error('Forbidden');
@@ -38,7 +38,7 @@ async function service({db,uid,check,role,patientId,grantId,now},b){
  if(b.action==='portal_invite'){
   owner();if(!['patient','reception'].includes(b.role))throw Error('Invalid role');
   const token=uid+'.'+randomBytes(32).toString('base64url'),key=hash(token);
-  return transaction(async tx=>{if(b.role==='patient')await patient(tx,b.patientId);const expiresAt=new Date(now().getTime()+7*86400000).toISOString();tx.create(col('portalGrants').doc(key),{role:b.role,patientId:b.role==='patient'?b.patientId:null,active:true,synthetic:true,expiresAt,createdAt:at()});audit(tx,'portal_grant_created',{grantId:key,role:b.role});return {token,expiresAt};});
+  return transaction(async tx=>{if(b.role==='patient')await patient(tx,b.patientId);const space=await tx.get(db.doc('productionProfessionalWorkspaces/'+uid));if(!space.exists)throw Error('Forbidden');const grantEpoch=space.data().grantEpoch||0;const expiresAt=new Date(now().getTime()+7*86400000).toISOString();tx.create(col('portalGrants').doc(key),{role:b.role,patientId:b.role==='patient'?b.patientId:null,active:true,grantEpoch,synthetic:true,expiresAt,createdAt:at()});audit(tx,'portal_grant_created',{grantId:key,role:b.role});return {token,expiresAt};});
  }
  if(b.action==='portal_grants'){owner();await check();const s=await col('portalGrants').orderBy('createdAt','desc').limit(100).get();return {grants:s.docs.map(d=>({id:d.id,role:d.data().role,patientId:d.data().patientId,active:d.data().active,expiresAt:d.data().expiresAt}))};}
  if(b.action==='portal_revoke'){owner();if(!/^[a-f0-9]{64}$/.test(b.id||''))throw Error('Invalid grant');return transaction(async tx=>{const ref=col('portalGrants').doc(b.id),g=await tx.get(ref);if(!g.exists)throw Error('Forbidden');tx.update(ref,{active:false,revokedAt:at()});audit(tx,'portal_grant_revoked',{grantId:b.id});return {ok:true};});}
@@ -79,3 +79,4 @@ async function service({db,uid,check,role,patientId,grantId,now},b){
  }
  throw Error('Forbidden');
 }
+

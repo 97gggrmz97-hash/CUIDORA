@@ -40,3 +40,12 @@ test('reception cannot access clinical operations; grant expiry/revocation; manu
  await guest(rec.token,{action:'portal_change',id:a.id,version:0,status:'confirmed'});await guest(rec.token,{action:'portal_change',id:a.id,version:1,status:'completed'});const grants=await owner('one',{action:'portal_grants'});await owner('one',{action:'portal_revoke',id:grants.grants[0].id});await assert.rejects(guest(rec.token,{action:'portal_info'}),/Forbidden/);
  const next=await owner('one',{action:'portal_invite',role:'reception'});setDate('2027-01-02T12:00:00Z');await assert.rejects(guest(next.token,{action:'portal_info'}),/Forbidden/);
 });
+
+test('codes issued before suspension stay invalid after restoration',async()=>{
+ const {m,owner,guest}=setup();
+ const old=await owner('one',{action:'portal_invite',role:'reception'});
+ const w=m.get('productionProfessionalWorkspaces/one');w.grantEpoch=2;
+ await assert.rejects(guest(old.token,{action:'portal_info'}),/Forbidden/);
+ const fresh=await owner('one',{action:'portal_invite',role:'reception'});
+ await guest(fresh.token,{action:'portal_info'});
+});

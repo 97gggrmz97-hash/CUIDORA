@@ -29,7 +29,7 @@ export function demoService({auth,db,complete,library,now=()=>new Date()}){
   if(!valid(c.uid)||c.email_verified!==true)throw Error('Forbidden');
   const u=await auth.getUser(c.uid);if(u.disabled||!u.emailVerified||u.email!==c.email||u.customClaims?.cuidora_role||u.customClaims?.cuidora_tenant_id)throw Error('Forbidden');
   const a=db.doc('productionProfessionalApplications/'+c.uid),w=db.doc('productionProfessionalWorkspaces/'+c.uid);
-  const check=async tx=>{const [app,space]=await Promise.all([tx?tx.get(a):a.get(),tx?tx.get(w):w.get()]);if(!app.exists||app.data().status!=='approved'||app.data().email!==u.email||!space.exists||space.data().ownerUid!==c.uid||space.data().environment!=='production'||space.data().clinicalEnabled!==false)throw Error('Forbidden');};
+  const check=async tx=>{const [app,space]=await Promise.all([tx?tx.get(a):a.get(),tx?tx.get(w):w.get()]);if(!app.exists||app.data().status!=='approved'||app.data().email!==u.email||!space.exists||space.data().ownerUid!==c.uid||space.data().environment!=='production'||(space.data().sessionAfter&&(!c.auth_time||c.auth_time<=space.data().sessionAfter))||space.data().clinicalEnabled!==false)throw Error('Forbidden');};
   await check();return {uid:c.uid,check};
  }
  return async(token,body)=>{
@@ -233,4 +233,5 @@ export function demoService({auth,db,complete,library,now=()=>new Date()}){
   throw Error('Invalid action');
  };
 }
+
 

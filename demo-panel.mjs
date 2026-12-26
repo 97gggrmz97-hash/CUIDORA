@@ -71,7 +71,11 @@ export async function renderDemo(root,token,profile={}){
   if(current&&!real&&view!=='Agenda'){const id=current;const [forms,records,additional]=await Promise.all([api('form_drafts',{patientId:id}),api('history',{patientId:id}),api('extras',{patientId:id})]);formDrafts=forms.forms;history=records;extras=additional;}else{formDrafts={};history={records:[],drafts:[]};extras={cycles:[],documents:[],finance:[]};}
   const brand=el('div',null,'workspace-brand');brand.append(el('strong','CUIDORA'),el('span','ÁREA DE TRABALHO'));nav.replaceChildren(brand);for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   const footer=el('div',null,'work-nav-footer');
-  const support=el('a',null,'work-link work-support');support.href='https://wa.me/5527996542382?text='+encodeURIComponent('Olá! Preciso de suporte técnico da CUIDORA.');support.target='_blank';support.rel='noopener noreferrer';support.replaceChildren(navIcon('Suporte'),el('span','Suporte'));support.setAttribute('aria-label','Suporte técnico pelo WhatsApp');footer.append(support);
+  const support=el('a',null,'work-link work-support');support.href='https://wa.me/5527996542382?text='+encodeURIComponent('Olá! Preciso de suporte técnico da CUIDORA.');support.target='_blank';support.rel='noopener noreferrer';support.replaceChildren(navIcon('Suporte'),el('span','Suporte'));support.setAttribute('aria-label','Suporte técnico pelo WhatsApp');if(profile.openAccount){
+ const me=button('Meu cadastro',profile.openAccount,'work-link');
+ footer.append(me);
+}
+footer.append(support);
   const exit=el('button',null,'work-link work-exit');exit.type='button';exit.replaceChildren(navIcon('Sair'),el('span','Sair'));exit.onclick=()=>{if(busy){status.textContent='Aguarde a conclusão da operação antes de sair.';return;}document.getElementById('logout').click();};footer.append(exit);nav.append(footer);
   main.replaceChildren(el('p',real?'PRONTUÁRIO DEFINITIVO • acesso autorizado':'DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status);const heading=el('div',null,'work-module-heading');heading.append(el('h2',view==='Início'?'Área de trabalho':view));if(view!=='Início'){const back=button('Voltar',()=>go('Início'),'secondary work-return');back.replaceChildren(navIcon('Voltar'),el('span','Voltar'));back.setAttribute('aria-label','Voltar à área de trabalho inicial');back.title='Voltar à área de trabalho';heading.append(back);}main.append(heading);
   if(real&&view==='Início'){const c=card('Área de trabalho');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'));main.append(c);return;}
@@ -98,3 +102,4 @@ export async function renderDemo(root,token,profile={}){
  }
  try{await refresh();}catch(e){shell.remove();throw e;}
 }
+

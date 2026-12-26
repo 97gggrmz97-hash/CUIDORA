@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {initializeApp,cert,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
-import {put,get,del} from '@vercel/blob';
+import {put,get,del,list} from '@vercel/blob';
 import {patientService} from '../modules/enrollment/patient-records.mjs';
 import {pack,unpack} from '../modules/enrollment/clinical-storage.mjs';
 import {seal,restore} from '../backup/crypto.mjs';
@@ -95,7 +95,31 @@ async function run(){
   assert.deepEqual(unpack(dest.path,(await dest.get()).data()),source);
   report('CLINICAL_SAMPLE_PRIVATE_RESTORE_OK');
  }finally{
-  const cleanup=await Promise.allSettled([fs.recursiveDelete(root),...(blob?[del(blob.url)]:[])]);
+  const retry=async(fn,name)=>{
+   for(let i=0;i<3;i++){
+    try{await fn();report(name+'_OK');return}
+    catch(err){
+     report(name+'_RETRY_'+String(err.code||err.constructor?.name).replace(/[^A-Za-z0-9_-]/g,'').slice(0,40));
+     await new Promise(done=>setTimeout(done,1000*(i+1)));
+    }
+   }
+   throw Error('cleanup');
+  };
+  async function cleanupTestBlobs(){
+   const token=process.env.BLOB_READ_WRITE_TOKEN;
+   const result=await list({prefix:'homologation/clinical-',limit:40,token});
+   const paths=new Set([blob.pathname]);
+   const key=Buffer.from(process.env.CUIDORA_RECORD_BACKUP_KEY_V1,'base64');
+   for(const item of result.blobs){
+    if(!/^homologation\/clinical-[a-f0-9-]{36}\.json$/.test(item.pathname)||paths.has(item.pathname))continue;
+    const file=await get(item.pathname,{token,access:'private',useCache:false});
+    if(file?.statusCode!==200)continue;
+    let data;try{data=restore(JSON.parse(await new Response(file.stream).text()),key)}catch{continue}
+    if(data.synthetic===true&&data.patient?.name==='Paciente fictício'&&data.patient.ownerUid==='one'&&data.records?.length===3&&data.records[2]?.fields?.complaint==='Fictícia')paths.add(item.pathname);
+   }
+   await del([...paths],{token});
+  }
+  const cleanup=await Promise.allSettled([retry(()=>fs.recursiveDelete(root),'FIRESTORE_CLEANUP'),...(blob?[retry(cleanupTestBlobs,'BLOB_CLEANUP')]:[])]);
   await deleteApp(app);
   if(cleanup.some(x=>x.status==='rejected'))throw Error('cleanup');
   report('CLINICAL_FIXTURES_REMOVED');

@@ -94,7 +94,7 @@ async function jpeg(file){
 export function account(root,p,api,refresh,factor){
  const box=card(root,p),save=command(p,api,refresh);
  if(p.status==='suspended')return;
- box.append(btn('Editar cadastro',()=>{if(!box.querySelector('form'))editor(box,p,save,p.privateAllowed)}));
+ box.append(btn('Editar cadastro',()=>{if(!box.querySelector('form'))editor(box,p,save,false)}));
  if(p.status==='approved'){
   box.append(el('p','Carimbo para conferência • '+p.displayName+' · '+p.council+' '+p.region+' / '+p.registration));
   if(p.invitation)box.append(btn('Aceitar vínculo',()=>save('join')),btn('Recusar convite',()=>save('decline')));
@@ -102,16 +102,26 @@ export function account(root,p,api,refresh,factor){
  }
  box.append(factor());
  if(p.privateAllowed){
-  box.append(el('p','Imagens opcionais. A assinatura é apenas visual. O comprovante pode ser consultado pela administração.'));
-  for(const [kind,label] of Object.entries({photo:'Foto',proof:'Comprovante do conselho',signature:'Imagem de assinatura'})){
-   const i=field(box,label,'','file');i.accept='image/jpeg,image/png';
-   box.append(btn('Salvar '+label.toLowerCase(),async()=>save('asset',{kind,image:await jpeg(i.files[0])})));
-   if(p.assets?.[kind])box.append(btn('Remover '+label.toLowerCase(),()=>confirm('Remover imagem?')&&save('asset',{kind,image:null})));
+  const section=el('details');section.append(el('summary','Documentos protegidos'));
+  section.append(el('p',p.hasIdentity?'CPF e nascimento salvos. Para substituí-los, preencha os dois campos.':'Informe CPF e data de nascimento para identificação profissional. Os valores não aparecem na lista administrativa.'));
+  const cpf=field(section,'CPF','','text',14),birth=field(section,'Data de nascimento','','date');
+  cpf.inputMode='numeric';cpf.autocomplete='off';birth.autocomplete='off';
+  section.append(btn('Salvar dados protegidos',async()=>{
+    if(!cpf.value||!birth.value)throw Error('Preencha os dois campos.');
+    await save('identity',{identity:{cpf:cpf.value,birth:birth.value}});
+    cpf.value='';birth.value='';
+  }));
+  section.append(el('p','Envie apenas o comprovante do conselho, em JPG ou PNG de até 5 MB. A administração pode consultá-lo para validar o registro.'));
+  box.append(section);
+  for(const [kind,label] of Object.entries({proof:'Comprovante do conselho'})){
+   const i=field(section,label,'','file');i.accept='image/jpeg,image/png';
+   section.append(btn('Salvar '+label.toLowerCase(),async()=>save('asset',{kind,image:await jpeg(i.files[0])})));
+   if(p.assets?.[kind])section.append(btn('Remover '+label.toLowerCase(),()=>confirm('Remover imagem?')&&save('asset',{kind,image:null})));
   }
  }
 }
 export function adminPanel(root,d,api,refresh,factor,next){
- root.append(factor());
+ root.append(factor(),el('p',d.mailReady?'Envio de avisos por e-mail configurado.':'E-mail aguardando configuração do remetente. Avisos disponíveis no painel.'));
  const search=field(root,'Filtrar esta página por nome, e-mail ou situação','','search');
  const list=el('div');root.append(list);
  search.oninput=()=>{for(const c of list.children)c.hidden=!c.textContent.toLowerCase().includes(search.value.toLowerCase())};

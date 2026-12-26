@@ -1,5 +1,5 @@
 import {authenticate,enroll} from './modules/enrollment/factor.mjs';
-import {account,adminPanel,btn} from './modules/enrollment/account-ui.mjs';
+import {account,adminPanel,btn} from './modules/enrollment/account-ui.mjs?v=34';
 const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug';
 let second=false;
 import {renderDemo} from '/demo-panel.mjs?v=31';

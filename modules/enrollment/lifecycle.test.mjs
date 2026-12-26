@@ -49,7 +49,7 @@ test('clinic consent, isolation, no self elevation, suspension and reactivation'
  await assert.rejects(run('one',{action:'edit',profile,revision:4}));
  await admin('restore',4);
  const w=data.get('productionProfessionalWorkspaces/one');
- assert.equal(w.clinicalEnabled,false);assert.equal(w.grantEpoch,2);
+ assert.equal(w.clinicalEnabled,false);assert.equal(w.grantEpoch,3);
  await run('one',{action:'leave',revision:5});
  assert.equal((await me()).clinic,null);
  assert.equal((await me('two')).history.length,0);

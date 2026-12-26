@@ -1,3 +1,5 @@
+import {configured,saveIdentity,seal,readSealed} from './vault.mjs';
+import {enqueue,ready} from './notify.mjs';
 import {details} from './details.mjs';
 const professions={Fonoaudiologia:'CRFA',Medicina:'CRM',Psicologia:'CRP',Fisioterapia:'CREFITO',Enfermagem:'COREN',Nutrição:'CRN',Odontologia:'CRO','Terapia ocupacional':'CREFITO'};
 const states='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
@@ -14,9 +16,9 @@ export function profile(p){
  const areas=[...new Set(p.areas.map(a=>a.trim()))];
  const specialty=typeof p.specialty==='string'?p.specialty.trim():'';
  if(specialty.length>160||p.acknowledged!==true)throw Error('Invalid profile');
- return {displayName,profession,council,registration,region,state,locations,areas,specialty,extras:details(p.extras,process.env.CUIDORA_PRIVATE_REGISTRATION==='true'),schemaVersion:3};
+ return {displayName,profession,council,registration,region,state,locations,areas,specialty,extras:details(p.extras,false),schemaVersion:3};
 }
-export function enrollment({auth,db,now=()=>new Date()}){
+export function enrollment({auth,db,mail=false,now=()=>new Date()}){
  return async function submit(token,body){
  if(typeof token!=='string'||token.length>5000)throw Error('Unauthorized');
  let claims;try{claims=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
@@ -26,7 +28,10 @@ export function enrollment({auth,db,now=()=>new Date()}){
  if(body.action==='status'){const s=await ref.get();return {status:s.exists?s.data().status:'not_submitted'};}
  if(body.action!=='submit')throw Error('Invalid profile');
  const p=profile(body.profile||{});
- return db.runTransaction(async tx=>{const old=await tx.get(ref);if(old.exists)return {status:old.data().status};tx.create(ref,{...p,uid:claims.uid,email:user.email,status:'pending',environment:'production',privacyVersion:'2026-12-15',createdAt:now().toISOString()});return {status:'pending'};});
+ return db.runTransaction(async tx=>{const old=await tx.get(ref);if(old.exists)return {status:old.data().status};const at=now().toISOString();
+ if(body.identity)saveIdentity(tx,db,claims.uid,body.identity,at);
+ const notification=mail?enqueue(tx,db,claims.uid,user.email,'submit',0,at):null;
+ tx.create(ref,{hasIdentity:!!body.identity,...p,uid:claims.uid,email:user.email,status:'pending',environment:'production',privacyVersion:'2026-12-26',createdAt:at});return {status:'pending',...(notification?{notification}:{})};});
  };
 }
 

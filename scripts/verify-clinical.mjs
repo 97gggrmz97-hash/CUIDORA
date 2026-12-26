@@ -68,7 +68,7 @@ async function run(){
   await assert.rejects(invoke('peer',{action:'detail',patientId,ownerUid:'one'}),/Forbidden/);
   report('CLINICAL_ROLES_CLINICS_REVOKE_OK');
   stage='backup-key';
-  const key=Buffer.from(process.env.BACKUP_ENCRYPTION_KEY||'','base64');
+  const key=Buffer.from(process.env.CUIDORA_RECORD_BACKUP_KEY_V1||'','base64');
   const source={synthetic:true,patient:d.patient,guardians:d.guardians,records:d.records};
   const encrypted=JSON.stringify(seal(source,key));
   stage='isolated-restore';

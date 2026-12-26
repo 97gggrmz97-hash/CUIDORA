@@ -46,6 +46,14 @@ export async function agendaAction({db,collection,check,requirePatient,audit,at,
    await check(tx);await requirePatient(tx,b.patientId,true);
    const days=dates.map(d=>collection('agendaDays').doc(d)),snaps=await Promise.all(days.map(r=>tx.get(r)));
    const indexes=snaps.map(slotsOf);
+   // Exact retries return the original appointment IDs; partial or different bookings still conflict.
+   const matches=await Promise.all(indexes.map(async (xs,i)=>{
+    const hit=xs.find(x=>x.start===slot.start&&x.end===slot.end);
+    if(!hit)return null;
+    const d=await tx.get(collection('agenda').doc(hit.id)),v=d.data();
+    return d.exists&&v.patientId===b.patientId&&v.synthetic===synthetic&&v.date===dates[i]&&v.type===slot.type&&['scheduled','confirmed'].includes(v.status)&&!v.portalBooking?{id:d.id,seriesId:v.seriesId??null}:null;
+   }));
+   if(matches.every(Boolean)&& (dates.length===1?matches[0].seriesId===null:matches[0].seriesId!==null&&matches.every(x=>x.seriesId===matches[0].seriesId)))return {ok:true,ids:matches.map(x=>x.id)};
    if(indexes.some(xs=>xs.length>=40||xs.some(s=>overlaps(slot,s))))throw Error('Invalid conflict');
    for(let i=0;i<dates.length;i++){
     const ref=refs[i],data={...slot,date:dates[i],patientId:b.patientId,status:'scheduled',version:0,seriesId,synthetic,createdAt:at(),updatedAt:at()};

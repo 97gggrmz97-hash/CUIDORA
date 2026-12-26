@@ -22,10 +22,22 @@ function safeAppointment(doc){const x=doc.data();return {id:doc.id,patientId:x.p
 export async function agendaAction({db,collection,check,requirePatient,audit,at,synthetic},b){
  if(b.action==='agenda_list'){
   if(!validDate(b.from)||!validDate(b.to)||b.from>b.to||Date.parse(b.to)-Date.parse(b.from)>42*86400000)throw Error('Invalid date range');
-  await check();
-  const q=await collection('agenda').where('date','>=',b.from).where('date','<=',b.to).orderBy('date').limit(1801).get();
-  if(q.docs.length>1800)throw Error('Invalid agenda range');
-  return {appointments:q.docs.filter(d=>d.data().synthetic===synthetic).map(safeAppointment).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start))};
+  return db.runTransaction(async tx=>{
+   await check(tx);
+   const q=await tx.get(collection('agenda').where('date','>=',b.from).where('date','<=',b.to).orderBy('date').limit(1801));
+   if(q.docs.length>1800)throw Error('Invalid agenda range');
+   const appointments=[],allowed=new Map();
+   for(const d of q.docs){
+    if(d.data().synthetic!==synthetic)continue;
+    const p=d.data().patientId;
+    if(!allowed.has(p)){
+     try{await requirePatient(tx,p,false);allowed.set(p,true);}
+     catch(e){if(e.message!=='Forbidden'&&e.message!=='Invalid patient')throw e;allowed.set(p,false);}
+    }
+    if(allowed.get(p))appointments.push(safeAppointment(d));
+   }
+   return {appointments:appointments.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start))};
+  });
  }
  if(b.action==='schedule'){
   const slot=validateSlot(b),dates=seriesDates(slot.date,b.repeat??'none',b.count??1);

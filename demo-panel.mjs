@@ -78,6 +78,11 @@ export async function renderDemo(root,token,profile={}){
 footer.append(support);
   const exit=el('button',null,'work-link work-exit');exit.type='button';exit.replaceChildren(navIcon('Sair'),el('span','Sair'));exit.onclick=()=>{if(busy){status.textContent='Aguarde a conclusão da operação antes de sair.';return;}document.getElementById('logout').click();};footer.append(exit);nav.append(footer);
   main.replaceChildren(el('p',real?'PRONTUÁRIO DEFINITIVO • acesso autorizado':'DEMONSTRAÇÃO • somente dados fictícios','work-notice'),status);const heading=el('div',null,'work-module-heading');heading.append(el('h2',view==='Início'?'Área de trabalho':view));if(view!=='Início'){const back=button('Voltar',()=>go('Início'),'secondary work-return');back.replaceChildren(navIcon('Voltar'),el('span','Voltar'));back.setAttribute('aria-label','Voltar à área de trabalho inicial');back.title='Voltar à área de trabalho';heading.append(back);}main.append(heading);
+ if(view==='Início'&&profile.openAccount&&profile.history?.length){
+  const note=el('div',null,'work-notice');
+  note.append(el('strong',profile.history[0].notice+' '),button('Ver avisos do cadastro',profile.openAccount,'secondary'));
+  main.append(note);
+ }
   if(real&&view==='Início'){const c=card('Área de trabalho');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'));main.append(c);return;}
   if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar ou abrir paciente',()=>go('Pacientes','Visão geral')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
   if(view==='Portal e recepção'){await portalPanel({root:main,api,role:'owner',patients:data.patients,openPatient:async id=>{current=id;await go('Pacientes','Sessões e evoluções');}});return;}

@@ -129,6 +129,11 @@ export function adminPanel(root,d,api,refresh,factor,next){
   }));
   if(p.status==='pending'||p.status==='approved'&&p.review==='pending'){
    box.append(el('p','Confira o registro no conselho antes de aprovar. A aprovação não libera atendimento clínico.'));
+   if((p.proposal||p).council==='CRFA'){
+    const link=el('a','Consultar registro no Conselho Federal de Fonoaudiologia');
+    link.href='https://fonoaudiologia.org.br/buscar-profissionais-por-regiao/';
+    link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+   }
    const ref=field(box,'Referência da conferência no conselho');
    box.append(btn('Aprovar cadastro',()=>{
     if(!ref.value.trim())throw Error('Registre a referência da conferência.');

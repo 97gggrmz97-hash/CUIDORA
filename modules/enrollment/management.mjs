@@ -44,10 +44,10 @@ export function management({auth,db,ownerUid,now=()=>new Date()}){
  if(['view_asset','asset'].includes(action)&&!privateAllowed)throw Error('Invalid private');
  if(action==='view_asset'){
   const a=await ref.get();
-  if(!a.exists||b.kind!=='proof')deny();
+  if(!a.exists||b.kind!=='proof'||a.data().environment!=='production')deny();
   const f=await refFile(db,uid,b.kind).get();
   if(!f.exists)invalid();
-  return {image:f.data().image};
+  await db.collection('productionProfessionalAudit').doc().create({actorUid:c.uid,targetUid:uid,action:'view_asset',kind:'proof',at:now().toISOString()});return {image:f.data().image};
  }
  if(!Object.hasOwn(notices,action)&&action!=='asset')invalid();
  const target=self?user:await auth.getUser(uid);
@@ -94,6 +94,10 @@ export function management({auth,db,ownerUid,now=()=>new Date()}){
     tx.delete(old);
    }
    if(!l.exists)tx.create(license,{uid,createdAt:at});
+   if(active&&w.data().clinicalEnabled===true){
+    tx.update(space,{clinicalEnabled:false,grantEpoch:(w.data().grantEpoch||0)+1,sessionAfter:Math.floor(now().getTime()/1000)});
+    notice='Alteração aprovada. Solicite nova liberação clínica.';
+   }
    if(!active)tx.create(space,{ownerUid:uid,environment:'production',kind:'individual',clinicalEnabled:false,grantEpoch:0,sessionAfter:0});
    Object.assign(patch,pick(data),{status:'approved',review:null,proposal:null,approvedAt:at,approvedBy:c.uid,verificationReference:reference});
   }else if(action==='correct'||action==='reject'){

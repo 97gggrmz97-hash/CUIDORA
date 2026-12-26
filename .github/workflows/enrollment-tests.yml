@@ -1,7 +1,7 @@
 name: Enrollment tests
 on:
   push:
-    branches: [cadastro-definitivo, main]
+    branches: [cadastro-definitivo, main, validacao-clinica-20261226]
 permissions:
   contents: read
 jobs:

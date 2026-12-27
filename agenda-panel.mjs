@@ -8,7 +8,7 @@ function bounds(date,mode){
  if(mode==='week'){const weekday=new Date(date+'T12:00:00Z').getUTCDay(),start=addDays(date,-((weekday+6)%7));return [start,addDays(start,6)];}
  const first=date.slice(0,7)+'-01',last=new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7),0)).toISOString().slice(0,10);return [first,last];
 }
-export async function agendaPanel({root,api,patients,openPatient,initialPatient='',onChanged=()=>{}}){
+export async function agendaPanel({root,api,patients,openPatient,initialPatient='',onChanged=()=>{},openOnline}){
  const e=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
  const btn=(label,fn,cls='secondary')=>{const b=e('button',label,cls);b.type='button';b.onclick=fn;return b;};
  const select=(items)=>{const s=e('select');for(const [v,t] of items){const o=e('option',t);o.value=v;s.append(o);}return s;};
@@ -38,7 +38,8 @@ export async function agendaPanel({root,api,patients,openPatient,initialPatient=
   box.onsubmit=async ev=>{ev.preventDefault();if(!p.value||!d.value||minutes(end.value)<=minutes(start.value)){messages.textContent='Confira paciente, data e horários.';return;}save.disabled=true;const ok=await mutation(item?'agenda_update':'schedule',{patientId:p.value,date:d.value,start:start.value,end:end.value,type:kind.value,...(item?{id:item.id,version:item.version}:{repeat:repeat.value,count:Number(count.value)})});save.disabled=false;if(ok){formArea.replaceChildren();editing=null;date=d.value;dateInput.value=date;await load();}};
  }
  function itemCard(a){const row=e('article',null,'agenda-event'),name=patients.find(p=>p.id===a.patientId);row.dataset.status=a.status;row.append(e('strong',a.start+'–'+a.end+' • '+(name?.displayName??name?.name??'Paciente')),e('span',typeLabels[a.type]+' · '+statusLabels[a.status],'muted'));const actions=e('div',null,'agenda-toolbar');
-  if(name)actions.append(btn('Prontuário',()=>openPatient(a.patientId)));
+  if(name||a.portalBooking)actions.append(btn('Prontuário',()=>openPatient(a.patientId)));
+  if(a.portalBooking){row.append(e('span','Agendamento pelo portal','muted'));if(openOnline)actions.append(btn('Gerenciar no portal',openOnline));row.append(actions);return row;}
   if(['scheduled','confirmed'].includes(a.status))actions.append(btn('Editar / reagendar',()=>showForm(a,a.date)));
   const opts=transitions[a.status]??[];if(opts.length){const s=select([['','Alterar situação'],...opts.map(v=>[v,statusLabels[v]])]);s.setAttribute('aria-label','Alterar situação do atendimento');actions.append(s,btn('Aplicar',async()=>{if(!s.value)return;if(s.value==='cancelled'&&!window.confirm('Cancelar este atendimento? O histórico será preservado.'))return;if(await mutation('agenda_status',{id:a.id,version:a.version,status:s.value}))await load();}));}
   row.append(actions);return row;

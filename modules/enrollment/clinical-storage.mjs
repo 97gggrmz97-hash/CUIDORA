@@ -1,6 +1,6 @@
 import {randomBytes,createHash} from 'node:crypto';
 import {seal,restore} from '../../backup/crypto.mjs';
-const key=()=>Buffer.from(process.env.CUIDORA_CLINICAL_KEY_V1||'','hex');
+const key=()=>{const hex=process.env.CUIDORA_CLINICAL_KEY_V1||'';if(!/^[a-fA-F0-9]{64}$/.test(hex))throw Error('Invalid key');return Buffer.from(hex,'hex')};
 export function pack(path,data){
  return {protectedV1:seal({path,salt:randomBytes(16).toString('hex'),data},key())};
 }

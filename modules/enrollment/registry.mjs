@@ -82,7 +82,7 @@ export function saveNew(tx,ref,uid,clinic,values,at){
 }
 const inviteRef=(db,uid,key)=>db.doc('clinicalWorkspaces/'+uid+'/admissions/'+key);
 const inboxRef=(db,uid,key)=>db.doc('portalRegistrations/'+uid+'/requests/'+key);
-export async function patientPortal({db,auth,now},claims,b){
+export async function patientPortal({db,auth,now,authorize},claims,b){
  const uid=claims.uid;
  if(b.action==='my_requests'){
   const docs=await db.collection('portalRegistrations/'+uid+'/requests').orderBy('at','desc').limit(100).get();
@@ -90,10 +90,12 @@ export async function patientPortal({db,auth,now},claims,b){
   for(const row of docs.docs){
    const item=row.data();
    if(item.status==='linked'){
-    const [a,w,r]=await Promise.all([db.doc('productionProfessionalApplications/'+item.owner).get(),db.doc('productionProfessionalWorkspaces/'+item.owner).get(),db.doc('clinicalWorkspaces/'+item.owner+'/patients/'+item.patient).get()]);
-    if(!a.exists||!w.exists||a.data().status!=='approved'||!inScope(item,a.data(),w.data())||!r.exists||r.data().status!=='active'||!sameWorkspace(r.data(),a.data(),item.owner)){requests.push({at:item.at,status:'inactive'});continue}
-   }
-   requests.push({at:item.at,status:item.status});
+    if(typeof authorize!=='function')deny();
+    try{
+     const access=await authorize(row.id);
+     requests.push({id:row.id,at:item.at,status:'linked',patientName:access.patientName,professionalName:access.professionalName});
+    }catch(err){if(err.message!=='Forbidden'&&err.code!=='auth/user-not-found')throw err;requests.push({at:item.at,status:'inactive'});}
+   }else requests.push({at:item.at,status:item.status});
   }
   return {requests};
  }

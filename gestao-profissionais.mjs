@@ -2,7 +2,7 @@ import {authenticate,enroll} from './modules/enrollment/factor.mjs';
 import {account,adminPanel,btn} from './modules/enrollment/account-ui.mjs?v=34';
 const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug';
 let second=false;
-import {renderDemo} from '/demo-panel.mjs?v=42';
+import {renderDemo} from '/demo-panel.mjs?v=43';
 import {authMessage} from '/modules/enrollment/auth-messages.mjs';
 const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin';let token=null;
 const message=x=>$('status').textContent=x;

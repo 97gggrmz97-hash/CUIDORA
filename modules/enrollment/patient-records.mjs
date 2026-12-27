@@ -1,5 +1,6 @@
 
 import { authorizeRealBooking } from './portal-booking-real.mjs';
+import {realScheduling,patientBookingActions,ownerBookingActions} from './real-scheduling.mjs';
 import {patientFields,guardianFields,intake,minor,reserve,saveNew,admissions,patientPortal} from './registry.mjs';
 export {patientFields,guardianFields} from './registry.mjs';
 import {allQuestions} from './record-questions.mjs';
@@ -38,26 +39,23 @@ export function patientService({auth,db:source,enabled=false,sandbox=false,now=(
  const db=sandbox?{doc:p=>source.doc(path(p)),collection:p=>source.collection(path(p)),runTransaction:f=>source.runTransaction(f)}:source;
  return async(token,b)=>{
  if(!enabled&&!sandbox)throw Error('Clinical locked');
+ if(!b||typeof b.action!=='string'||b.action.length>80)throw Error('Invalid action');
  let c;try{c=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
- const realBooking=b.action==='real_booking_access';
+ const realBooking=patientBookingActions.has(b.action);
 const portal=realBooking||['submit_intake','my_requests'].includes(b.action);
  if(sandbox&&(portal||b.action.startsWith('intake_')||b.action==='share'||b.action==='revoke'||b.ownerUid&&b.ownerUid!==c.uid))throw Error('Forbidden');
  if(!id(c.uid)||c.email_verified!==true||!sandbox&&!portal&&!c.firebase?.sign_in_second_factor)throw Error('Forbidden');
  const u=await auth.getUser(c.uid);if(u.disabled||!u.emailVerified||u.email!==c.email||u.customClaims?.cuidora_tenant_id||u.customClaims?.cuidora_role)throw Error('Forbidden');
  if(realBooking){
   if(!enabled||sandbox)throw Error('Forbidden');
-  return db.runTransaction(async tx=>{
-    await authorizeRealBooking({
-      db,tx,claims:c,requestId:b.requestId,now
-    });
-    return {authorized:true};
-  });
-}
-if(portal)return patientPortal({db,auth,now},c,b);
+  return realScheduling({db,auth,claims:c,now},b);
+ }
+ if(portal)return patientPortal({db,auth,now,authorize:requestId=>db.runTransaction(tx=>authorizeRealBooking({db,tx,claims:c,requestId,now,auth}))},c,b);
  const uid=c.uid,app=db.doc('productionProfessionalApplications/'+uid),space=db.doc('productionProfessionalWorkspaces/'+uid);
  const get=(r,tx)=>tx?tx.get(r):r.get();
  async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!compatible(a,w,uid,sandbox)||a.data().email!==u.email||(w.data().sessionAfter&&(!c.auth_time||c.auth_time<=w.data().sessionAfter)))throw Error('Forbidden');return [a,w];}
  await check();
+ if(ownerBookingActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realScheduling({db,auth,claims:c,check,now},b);}
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
  const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
  if(b.action.startsWith('intake_'))return admissions({db,uid,check,log,collection,now},b);

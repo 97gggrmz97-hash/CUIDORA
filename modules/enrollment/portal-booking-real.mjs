@@ -1,6 +1,7 @@
 
 import { unpack, sameWorkspace } from './clinical-storage.mjs';
 import { minor } from './registry.mjs';
+import { validDate } from './agenda.mjs';
 
 const validId = x =>
   typeof x === 'string' &&
@@ -11,7 +12,7 @@ const deny = () => {
 };
 
 export async function authorizeRealBooking({
-  db, tx, claims, requestId, now = () => new Date()
+  db, tx, claims, requestId, now = () => new Date(), auth
 }) {
   if (
     !validId(claims?.uid) ||
@@ -77,6 +78,8 @@ export async function authorizeRealBooking({
   if (
     a.uid !== owner ||
     a.status !== 'approved' ||
+    (a.clinic && (a.clinic.role !== 'professional' || !validId(a.clinic.id))) ||
+    !Number.isSafeInteger(epoch) || epoch < 0 ||
     a.environment !== 'production' ||
     w.ownerUid !== owner ||
     w.environment !== 'production' ||
@@ -89,10 +92,16 @@ export async function authorizeRealBooking({
     r.account !== uid ||
     r.patient !== patientId ||
     p.status !== 'active' ||
+    !Object.hasOwn(p,'clinicId') || p.clinicId !== clinic ||
     !p.protectedV1 ||
     !r.protectedV1 ||
     !sameWorkspace(p, a, owner)
   ) deny();
+
+  if (auth) {
+    const user = await auth.getUser(owner);
+    if (user.disabled || user.emailVerified !== true || user.email !== a.email || user.customClaims?.cuidora_role || user.customClaims?.cuidora_tenant_id) deny();
+  }
 
   const authorized = unpack(
     admission.ref.path, r
@@ -101,6 +110,8 @@ export async function authorizeRealBooking({
   if (authorized.mail !== mail) deny();
 
   const person = unpack(patientRef.path, p);
+
+  if (!validDate(person.birthDate) || person.birthDate < '1900-01-01' || person.birthDate > new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(now())) deny();
 
   let allowed =
     !minor(person.birthDate, now()) &&
@@ -115,7 +126,7 @@ export async function authorizeRealBooking({
       const data = doc.data();
 
       if (
-        data.active === false ||
+        data.active !== true ||
         !data.protectedV1
       ) return false;
 
@@ -135,6 +146,9 @@ export async function authorizeRealBooking({
     ownerUid: owner,
     patientId,
     clinicId: clinic,
+    epoch,
+    patientName: person.preferredName || person.name || 'Paciente',
+    professionalName: a.displayName || a.name || 'Profissional',
     role: 'patient'
   };
 }

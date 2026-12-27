@@ -18,7 +18,7 @@ export function seriesDates(date,repeat='none',count=1){
 }
 const overlaps=(a,b)=>minutes(a.start)<minutes(b.end)&&minutes(a.end)>minutes(b.start);
 function slotsOf(s){const slots=s.exists?s.data().slots:[];if(!Array.isArray(slots)||slots.some(x=>!validId(x.id)||!time(x.start)||!time(x.end)))throw Error('Invalid agenda index');return slots;}
-function safeAppointment(doc){const x=doc.data();return {id:doc.id,patientId:x.patientId,date:x.date,start:x.start,end:x.end,type:x.type??'therapy',status:x.status??'scheduled',version:x.version??0,seriesId:x.seriesId??null};}
+function safeAppointment(doc){const x=doc.data();return {id:doc.id,patientId:x.patientId,date:x.date,start:x.start,end:x.end,type:x.type??'therapy',status:x.status??'scheduled',version:x.version??0,seriesId:x.seriesId??null,portalBooking:x.portalBooking===true};}
 export async function agendaAction({db,collection,check,requirePatient,audit,at,synthetic},b){
  if(b.action==='agenda_list'){
   if(!validDate(b.from)||!validDate(b.to)||b.from>b.to||Date.parse(b.to)-Date.parse(b.from)>42*86400000)throw Error('Invalid date range');

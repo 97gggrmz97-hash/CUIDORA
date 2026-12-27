@@ -206,7 +206,7 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
  await activate();
 
  }
- if(initialPatient){const d=await call('list');selected=d.patients.find(x=>x.id===initialPatient);if(selected){await detail('Dados');return;}}
+ if(initialPatient){selected={id:initialPatient};try{await detail('Dados');return;}catch(err){selected=null;status.textContent=err.message;}}
  await list();
 }
 

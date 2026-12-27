@@ -1,9 +1,10 @@
+import {realBookingPanel} from './real-booking-panel.mjs?v=1';
 import {registrationForm} from './registry-ui.mjs?v=42';
 import {authenticate} from './modules/enrollment/factor.mjs';
 import {authMessage} from './modules/enrollment/auth-messages.mjs';
 const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug';
 const $=id=>document.getElementById(id);
-let token=null;
+let token=null,session=0;
 async function call(action,params={}){
  const r=await fetch('/api/patient-records',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({action,...params}),cache:'no-store'});
  const data=await r.json();if(!r.ok)throw Error(data.error||'Cadastro indisponível.');return data;
@@ -15,17 +16,34 @@ async function auth(action,values){
 }
 const msg=text=>$('reg-message').textContent=text;
 function exit(){
- token=null;$('reg-password').value='';$('reg-code').value='';$('reg-body').replaceChildren();$('reg-list').replaceChildren();
+ session++;token=null;$('reg-booking').replaceChildren();$('reg-password').value='';$('reg-code').value='';$('reg-body').replaceChildren();$('reg-list').replaceChildren();
  $('reg-auth').hidden=false;$('reg-session').hidden=true;msg('');
 }
 async function requests(){
- const d=await call('my_requests');$('reg-list').replaceChildren();
+ const seq=session,d=await call('my_requests');if(seq!==session)return;
+ $('reg-list').replaceChildren();$('reg-booking').replaceChildren();
  for(const item of d.requests){
-  const p=document.createElement('p');p.textContent=new Date(item.at).toLocaleDateString('pt-BR')+' • '+({linked:'Vínculo confirmado',pending:'Em conferência',cancelled:'Solicitação ou vínculo encerrado',inactive:'Vínculo inativo'})[item.status];
-  $('reg-list').append(p);
+  const row=document.createElement('section');row.className='draft';
+  const p=document.createElement('p');p.textContent=[item.patientName,item.professionalName,new Date(item.at).toLocaleDateString('pt-BR'),({linked:'Vínculo confirmado',pending:'Em conferência',cancelled:'Solicitação ou vínculo encerrado',inactive:'Vínculo inativo'})[item.status]].filter(Boolean).join(' • ');
+  row.append(p);
+  if(item.status==='linked'&&item.id){
+   const b=document.createElement('button');b.type='button';b.textContent='Meus agendamentos';b.className='secondary';
+   b.onclick=async()=>{
+    b.disabled=true;
+    try{
+     const access=await call('real_booking_access',{requestId:item.id});
+     if(seq!==session||!b.isConnected)return;
+     const panel=$('reg-booking');panel.replaceChildren();
+     const heading=document.createElement('h2');heading.textContent=access.patientName+' • '+access.professionalName;panel.append(heading);
+     await realBookingPanel({root:panel,api:(action,body)=>{if(seq!==session)throw Error('Sessão encerrada.');return call(action,{...body,requestId:item.id})}});
+    }catch(err){if(seq===session)msg(err.message)}finally{b.disabled=false}
+   };row.append(b);
+  }
+  $('reg-list').append(row);
  }
  if(!d.requests.length)$('reg-list').textContent='Nenhuma solicitação enviada.';
 }
+
 function start(){
  $('reg-body').replaceChildren();
  registrationForm($('reg-body'),{portal:true,submit:async payload=>{
@@ -46,7 +64,7 @@ $('reg-auth').onsubmit=async ev=>{
    if(action==='create'||action==='resend')await auth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken:account.idToken});
    msg('Confirme seu e-mail e entre novamente. Confira também a pasta de spam.');return;
   }
-  token=account.idToken;await requests();$('reg-auth').hidden=true;$('reg-session').hidden=false;msg('');
+  session++;token=account.idToken;await requests();$('reg-auth').hidden=true;$('reg-session').hidden=false;msg('');
  }catch(e){token=null;msg(e.message)}finally{$('reg-password').value='';$('reg-auth').inert=false}
 };
 $('reg-recover').onclick=async()=>{

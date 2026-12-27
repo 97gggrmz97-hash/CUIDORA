@@ -1,6 +1,7 @@
 // Run explicitly during a production build. Does not upgrade subscriptions or change user enrollments.
 import {cert,initializeApp,deleteApp} from 'firebase-admin/app';
 import {getSecurityRules} from 'firebase-admin/security-rules';
+import {readFile} from 'node:fs/promises';
 const report=s=>console.log('CUIDORA_CHECK '+s);
 async function main(){
  if(process.env.VERCEL_ENV!=='production')return;
@@ -10,10 +11,13 @@ async function main(){
  try{
   try{
    const rules=await getSecurityRules(app).getFirestoreRuleset();
-   const files=rules.source.map(x=>x.content.toString().replace(/\/\/[^\n]*/g,''));
-   const allows=files.join(' ').match(/\ballow\s+[^;]+;/g)||[];
-   report(allows.every(rule=>/\bif\s+false\s*;/.test(rule))&&files.length?'CLIENT_RULES_DENY_ALL':'CLIENT_RULES_REVIEW_REQUIRED');
-  }catch{report('CLIENT_RULES_UNAVAILABLE')}
+   const normalize=x=>x.replace(/\/\/[^\n]*/g,'').replace(/\s+/g,'');
+   const expected=normalize(await readFile(new URL('../firestore.rules',import.meta.url),'utf8'));
+   const files=rules.source.map(x=>normalize(x.content.toString()));
+   const matches=files.length===1&&files[0]===expected;
+   report(matches?'CLIENT_RULES_MATCH_VERSIONED_POLICY':'CLIENT_RULES_REVIEW_REQUIRED');
+   if(!matches)process.exitCode=1;
+  }catch{report('CLIENT_RULES_UNAVAILABLE');process.exitCode=1}
   const url='https://identitytoolkit.googleapis.com/admin/v2/projects/'+sa.project_id+'/config';
   const headers={Authorization:'Bearer '+(await credential.getAccessToken()).access_token,'Content-Type':'application/json'};
   const read=async()=>{

@@ -10,7 +10,20 @@ async function main(){
  const credential=cert(sa),app=initializeApp({credential,projectId:sa.project_id},'registration-readiness');
  try{
   try{
-   const rules=await getSecurityRules(app).getFirestoreRuleset();
+   let rules;
+   try{rules=await getSecurityRules(app).getFirestoreRuleset()}
+   catch{
+    // Read the active release directly for a sanitized diagnosis; do not mutate Cloud IAM or rules.
+    const headers={Authorization:'Bearer '+(await credential.getAccessToken()).access_token};
+    const base='https://firebaserules.googleapis.com/v1/';
+    const release=await fetch(base+'projects/'+sa.project_id+'/releases/cloud.firestore',{headers,signal:AbortSignal.timeout(10000)});
+    if(!release.ok){report('CLIENT_RULES_RELEASE_HTTP_'+release.status);throw Error('Rules release unavailable')}
+    const active=(await release.json()).rulesetName;
+    if(!/^projects\/cuidora-99c77\/rulesets\/[A-Za-z0-9_-]+$/.test(active||''))throw Error('Unexpected rules release');
+    const retrieved=await fetch(base+active,{headers,signal:AbortSignal.timeout(10000)});
+    if(!retrieved.ok){report('CLIENT_RULES_READ_HTTP_'+retrieved.status);throw Error('Rules source unavailable')}
+    const r=await retrieved.json();rules={source:r.source?.files};
+   }
    const normalize=x=>x.replace(/\/\/[^\n]*/g,'').replace(/\s+/g,'');
    const expected=normalize(await readFile(new URL('../firestore.rules',import.meta.url),'utf8'));
    const files=rules.source.map(x=>normalize(x.content.toString()));

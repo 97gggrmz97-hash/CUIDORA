@@ -1,8 +1,8 @@
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,randomUUID,createHmac,timingSafeEqual} from 'node:crypto';
 import {validDate} from './agenda.mjs';
 import {pack,unpack,sameWorkspace} from './clinical-storage.mjs';
 import {authorizeRealBooking} from './portal-booking-real.mjs';
-export const financeOwnerActions=new Set(['finance_list_real','finance_add_real','finance_settle_real','finance_cancel_real','finance_receipt_real','finance_provider_status','finance_provider_connect','finance_checkout_verify']);
+export const financeOwnerActions=new Set(['finance_list_real','finance_add_real','finance_settle_real','finance_cancel_real','finance_receipt_real','finance_provider_status','finance_provider_connect','finance_checkout_verify','finance_fiscal_record','finance_fiscal_read']);
 export const financePatientActions=new Set(['portal_finance_list','portal_finance_receipt','portal_finance_checkout','portal_finance_verify']);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const cents=x=>Number.isSafeInteger(x)&&x>0&&x<=100000000;
@@ -11,7 +11,7 @@ const text=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('In
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const today=now=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(now());
 const amount=n=>(n/100).toFixed(2);
-const safe=x=>({id:x.id,kind:x.kind,cents:x.cents,date:x.date,dueDate:x.dueDate??x.date,status:x.status,version:x.version??0,category:x.category||'Atendimento',patientId:x.patientId||null,paidAt:x.paidAt||null,method:x.method||null,appointmentId:x.appointmentId||null,checkout:x.checkout?{orderId:x.checkout.orderId||null,status:x.checkout.status||'pending'}:null});
+const safe=x=>({id:x.id,kind:x.kind,cents:x.cents,date:x.date,dueDate:x.dueDate??x.date,status:x.status,version:x.version??0,category:x.category||'Atendimento',patientId:x.patientId||null,paidAt:x.paidAt||null,method:x.method||null,appointmentId:x.appointmentId||null,fiscalStatus:x.fiscalStatus||'not_recorded',checkout:x.checkout?{orderId:x.checkout.orderId||null,status:x.checkout.status||'pending'}:null});
 export function ledgerRef(db,uid,entryId){return db.doc('clinicalWorkspaces/'+uid+'/financeEntries/'+entryId)}
 export function bookingLedger({ownerUid,clinicId,patientId,appointmentId,cents,date,at}){
  return {id:'portal_'+appointmentId,kind:'income',ownerUid,clinicId,patientId,appointmentId,cents,date,dueDate:date,status:'pending',category:'Atendimento',synthetic:false,version:0,createdAt:at};
@@ -75,15 +75,17 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   if(!s.exists||!same(s.data(),c)||!s.data().protectedV1)throw Error('Invalid payment provider');
   return {...unpack(ref.path,s.data()),ref};
  }
- if(b.action==='finance_provider_status')return txrun(async(tx,c)=>{const s=await tx.get(conf(c));return {connected:s.exists&&same(s.data(),c),merchantId:s.exists&&same(s.data(),c)?s.data().merchantId:null}});
+ if(b.action==='finance_provider_status')return txrun(async(tx,c)=>{const s=await tx.get(conf(c));return {connected:s.exists&&same(s.data(),c),merchantId:s.exists&&same(s.data(),c)?s.data().merchantId:null,webhookConfigured:s.exists&&same(s.data(),c)&&s.data().webhookConfigured===true}});
  if(b.action==='finance_provider_connect'){
   if(typeof b.accessToken!=='string'||!/^APP_USR-[A-Za-z0-9_-]{20,250}$/.test(b.accessToken)||b.confirmed!==true)throw Error('Invalid payment provider');
+  if(b.webhookSecret!==undefined&&b.webhookSecret!==''&&(typeof b.webhookSecret!=='string'||b.webhookSecret.length<16||b.webhookSecret.length>250))throw Error('Invalid payment provider');
   const u=await mp(b.accessToken,'/users/me',{},send);
   if(!u.id||u.site_id!=='MLB')throw Error('Invalid payment provider');
   return txrun(async(tx,c)=>{
    const r=conf(c),s=await tx.get(r);
    if(s.exists&&(!same(s.data(),c)||s.data().merchantId!==String(u.id)))throw Error('Invalid payment merchant change');
-   tx.set(r,{...pack(r.path,{accessToken:b.accessToken}),ownerUid:c.ownerUid,clinicId:c.clinicId,synthetic:false,merchantId:String(u.id),updatedAt:at()});audit(tx,c,'finance_merchant_connected');return {connected:true};
+   const webhookSecret=b.webhookSecret||(s.exists&&s.data().protectedV1?unpack(r.path,s.data()).webhookSecret||null:null);
+   tx.set(r,{...pack(r.path,{accessToken:b.accessToken,webhookSecret}),webhookConfigured:!!webhookSecret,ownerUid:c.ownerUid,clinicId:c.clinicId,synthetic:false,merchantId:String(u.id),updatedAt:at()});audit(tx,c,'finance_merchant_connected');return {connected:true};
   });
  }
  if(b.action.endsWith('_list')||b.action==='finance_list_real')return txrun(async(tx,c)=>{
@@ -128,6 +130,28 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   // This is a payment acknowledgement, not a fiscal document or Receita Saúde receipt.
   return {receipt:{number:x.id,patientName:p.name,professionalName:app.data().displayName||app.data().name||'Profissional',cents:x.cents,paidAt:x.paidAt,method:x.method}};
  });
+ if(['finance_fiscal_record','finance_fiscal_read'].includes(b.action))return txrun(async(tx,c)=>{
+  const e=await entry(tx,c),x=e.x;
+  if(x.kind!=='income'||x.status!=='paid'||!x.patientId)throw Error('Invalid finance state');
+  if(b.action==='finance_fiscal_read'){
+   const current=x.fiscalRecord?unpack(e.r.path+'/fiscal',x.fiscalRecord):null;
+   const p=(await patient(tx,c,x.patientId)).p;
+   audit(tx,c,'finance_fiscal_read',{entryId:x.id});return {fiscal:current,payment:{cents:x.cents,paidAt:x.paidAt,patientName:p.name,patientCpf:p.cpf||null}};
+  }
+  if(x.version!==b.version||b.confirmed!==true||!['receita_saude','nfse'].includes(b.documentType)||!['issued','cancelled'].includes(b.status)||!validDate(b.issuedDate)||b.issuedDate>today(now))throw Error('Invalid finance state');
+  const prior=x.fiscalRecord?unpack(e.r.path+'/fiscal',x.fiscalRecord):null;
+  const reference=text(b.reference,180);
+  if(b.status==='cancelled'&&(!prior||prior.status!=='issued'||reference!==prior.reference||b.documentType!==prior.documentType||b.issuedDate!==prior.issuedDate))throw Error('Invalid finance state');
+  if(b.status==='issued'&&prior?.status==='issued')throw Error('Invalid finance state');
+  const data={documentType:b.documentType,reference,issuedDate:b.issuedDate,status:b.status,recordedAt:at()};
+  const fiscalKey=db.doc('clinicalWorkspaces/'+c.ownerUid+'/fiscalReferences/'+hash([c.clinicId,b.documentType,reference])),existing=await tx.get(fiscalKey);
+  if(existing.exists&&existing.data().entryId!==x.id)throw Error('Invalid finance state');
+  const values={fiscalStatus:b.status,version:x.version+1,updatedAt:at()};
+  tx.update(e.r,{...values,fiscalRecord:pack(e.r.path+'/fiscal',data)});
+  if(e.mirror)tx.update(e.mirror,{...values});
+  if(!existing.exists)tx.create(fiscalKey,{entryId:x.id,clinicId:c.clinicId});
+  audit(tx,c,'finance_fiscal_'+b.status,{entryId:x.id});return {ok:true};
+ });
  if(b.action==='portal_finance_checkout'){
   const prepared=await txrun(async(tx,c)=>{
    const e=await entry(tx,c),x=e.x;
@@ -137,6 +161,8 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
     if(x.checkout.accountUid!==c.accountUid||x.checkout.merchantId!==m.merchantId)deny();
     return {x,merchant:m,ctx:c};
    }
+   const priorIndex=x.checkout?.orderId?orderIndexRef(db,x.checkout.orderId):null,priorSnapshot=priorIndex?await tx.get(priorIndex):null;
+   if(priorSnapshot?.exists)tx.update(priorIndex,{nextAt:null});
    const checkout={reference:randomUUID(),accountUid:c.accountUid,merchantId:m.merchantId,status:'creating',createdAt:at()};
    patch(tx,e,{checkout,version:x.version+1});audit(tx,c,'payment_checkout_requested',{entryId:x.id});
    return {x:{...x,checkout},merchant:m,ctx:c};
@@ -144,12 +170,16 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   const {x,merchant:m}=prepared;
   if(x.checkout.orderId&&x.checkout.url)return {url:checkoutURL(x.checkout.url)};
   // External provider receives only a generic item and the verified payer email; no clinical details.
-  const o=await mp(m.accessToken,'/v1/orders',{method:'POST',headers:{'X-Idempotency-Key':x.checkout.reference},body:JSON.stringify({type:'online',processing_mode:'manual',capture_mode:'automatic',total_amount:amount(x.cents),external_reference:x.checkout.reference,expiration_time:'P1D',payer:{email:claims.email},items:[{title:'Serviço profissional',quantity:1,unit_price:amount(x.cents)}]})},send);
+  const o=await mp(m.accessToken,'/v1/orders',{method:'POST',headers:{'X-Idempotency-Key':x.checkout.reference},body:JSON.stringify({type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:amount(x.cents),external_reference:x.checkout.reference,expiration_time:'P1D',payer:{email:claims.email},items:[{title:'Serviço profissional',quantity:1,unit_price:amount(x.cents)}]})},send);
   if(!id(o.id)||o.external_reference!==x.checkout.reference||String(o.total_amount)!==amount(x.cents)||o.currency!=='BRL'||String(o.user_id)!==x.checkout.merchantId)throw Error('Invalid payment integrity');
   const url=checkoutURL(o.checkout_url);
   return txrun(async(tx,c)=>{
    const e=await entry(tx,c);
    if(e.x.checkout?.reference!==x.checkout.reference||e.x.status!=='pending'||e.x.checkout.accountUid!==c.accountUid)deny();
+   const ix=orderIndexRef(db,o.id),prior=await tx.get(ix);
+   const indexData={orderId:o.id,reference:x.checkout.reference,ownerUid:c.ownerUid,clinicId:c.clinicId,entryId:x.id,nextAt:at()};
+   if(prior.exists&&(prior.data().entryId!==x.id||prior.data().ownerUid!==c.ownerUid||prior.data().reference!==x.checkout.reference))throw Error('Invalid payment integrity');
+   if(!prior.exists)tx.create(ix,indexData);
    patch(tx,e,{checkout:{...e.x.checkout,orderId:o.id,url,status:'pending'},version:e.x.version+1});
    audit(tx,c,'payment_checkout_created',{entryId:x.id});
    return {url};
@@ -160,7 +190,7 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   const state=resultState(await mp(prep.m.accessToken,'/v1/orders/'+encodeURIComponent(prep.x.checkout.orderId),{},send),prep.x);
   return txrun(async(tx,c)=>{
    const e=await entry(tx,c),x=e.x;if(x.checkout?.reference!==prep.x.checkout.reference||x.cents!==prep.x.cents)throw Error('Invalid payment integrity');
-   if(state==='pending')return {status:x.status};
+   if(state==='pending'||x.checkout.status===state)return {status:x.status};
    if(state==='paid'&&x.status==='paid')return {status:'paid'};
    if(state==='paid'&&x.status!=='pending')throw Error('Invalid payment integrity');
    if(state==='closed'&&x.status!=='pending')throw Error('Invalid payment integrity');
@@ -169,4 +199,56 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   });
  }
  deny();
+}
+
+// The reconciliation index contains opaque identifiers only; it never contains patient names or clinical notes.
+export const orderIndexRef=(db,orderId)=>db.doc('financeOrderIndex/'+hash(orderId));
+export function verifyWebhook({orderId,requestId,signature,secret,now=Date.now()}){
+ if(!id(orderId)||typeof requestId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)||typeof signature!=='string'||typeof secret!=='string'||secret.length<16)return false;
+ const parts=Object.fromEntries(signature.split(',').map(x=>x.trim().split('=')));
+ if(!/^\d{10,13}$/.test(parts.ts||'')||!/^[a-f0-9]{64}$/i.test(parts.v1||''))return false;
+ const stamp=Number(parts.ts)*(parts.ts.length===10?1000:1);
+ if(!Number.isFinite(stamp)||Math.abs(now-stamp)>10*60*1000)return false;
+ const expected=createHmac('sha256',secret).update('id:'+orderId.toLowerCase()+';request-id:'+requestId+';ts:'+parts.ts+';').digest();
+ return timingSafeEqual(expected,Buffer.from(parts.v1,'hex'));
+}
+export async function reconcileOnlinePayment({db,auth,orderId,now=()=>new Date(),send=fetch,webhook=null}){
+ if(!id(orderId))deny();
+ const index=orderIndexRef(db,orderId);
+ const read=async(tx)=>{
+  const ix=await tx.get(index),i=ix.data();if(!ix.exists||i.orderId!==orderId||!id(i.ownerUid)||!id(i.entryId))deny();
+  const a=await tx.get(db.doc('productionProfessionalApplications/'+i.ownerUid)),w=await tx.get(db.doc('productionProfessionalWorkspaces/'+i.ownerUid)),conf=db.doc('clinicalWorkspaces/'+i.ownerUid+'/financeConfig/merchant'),m=await tx.get(conf),entry=ledgerRef(db,i.ownerUid,i.entryId),s=await tx.get(entry);
+  const p=a.data(),ws=w.data(),x=s.data(),merchant=m.data();
+  if(!a.exists||!w.exists||!m.exists||!s.exists||p.status!=='approved'||p.uid!==i.ownerUid||p.environment!=='production'||(p.clinic?.id||null)!==i.clinicId||p.clinic&&p.clinic.role!=='professional'||ws.ownerUid!==i.ownerUid||ws.environment!=='production'||ws.clinicalEnabled!==true||x.ownerUid!==i.ownerUid||x.clinicId!==i.clinicId||x.synthetic!==false||x.checkout?.orderId!==orderId||x.checkout.reference!==i.reference||merchant.ownerUid!==i.ownerUid||merchant.clinicId!==i.clinicId||merchant.merchantId!==x.checkout.merchantId||!merchant.protectedV1||!id(x.patientId))deny();
+  const patient=db.doc('clinicalWorkspaces/'+i.ownerUid+'/patients/'+x.patientId),ps=await tx.get(patient),mirror=patient.collection('finance').doc(x.id),ms=await tx.get(mirror);
+  if(!ps.exists||!sameWorkspace(ps.data(),p,i.ownerUid)||!ps.data().protectedV1||!ms.exists||ms.data().ownerUid!==i.ownerUid||ms.data().clinicId!==i.clinicId||ms.data().version!==x.version||ms.data().status!==x.status||ms.data().cents!==x.cents||ms.data().checkout?.reference!==i.reference)deny();
+  return {i,x,entry,mirror,merchant:unpack(conf.path,merchant)};
+ };
+ const first=await db.runTransaction(read);
+ const user=await auth.getUser(first.i.ownerUid);if(user.disabled||!user.emailVerified||user.customClaims?.cuidora_role||user.customClaims?.cuidora_tenant_id)deny();
+ if(webhook&&!verifyWebhook({...webhook,orderId,secret:first.merchant.webhookSecret,now:now().getTime()}))deny();
+ const state=resultState(await mp(first.merchant.accessToken,'/v1/orders/'+encodeURIComponent(orderId),{},send),first.x);
+ return db.runTransaction(async tx=>{
+  const {i,x,entry,mirror}=await read(tx);if(x.checkout.reference!==first.x.checkout.reference||x.cents!==first.x.cents)deny();
+  const at=now().toISOString();
+  let nextAt=new Date(now().getTime()+(state==='pending'?3600000:86400000)).toISOString();
+  if(state==='closed'||state==='review')nextAt=null;
+  if(state==='paid'&&Date.parse(x.paidAt||at)<now().getTime()-180*86400000)nextAt=null;
+  if(state!=='pending'&&x.checkout.status!==state){
+   if(state==='paid'&&x.status!=='pending'||state==='closed'&&x.status!=='pending'||state==='review'&&!['paid','pending','review'].includes(x.status))throw Error('Invalid payment integrity');
+   const values={checkout:{...x.checkout,status:state},version:x.version+1,updatedAt:at,...(state==='paid'?{status:'paid',method:'mercado_pago',paidAt:at}:state==='review'?{status:'review'}:{})};
+   tx.update(entry,values);tx.update(mirror,values);tx.create(db.collection('clinicalWorkspaces/'+i.ownerUid+'/audit').doc(),{actorUid:null,actorRole:'service',ownerUid:i.ownerUid,clinicId:i.clinicId,action:'payment_provider_'+state,entryId:x.id,at});
+  }
+  tx.update(index,{nextAt,lastCheckedAt:at});return {status:state};
+ });
+}
+export async function drainFinanceReconciliation({db,auth,now=()=>new Date(),send=fetch,limit=40}){
+ const q=await db.collection('financeOrderIndex').where('nextAt','<=',now().toISOString()).where('nextAt','>', '').orderBy('nextAt').limit(limit).get();
+ let checked=0,failed=0;
+ // Bounded concurrency; a failed/disabled account cannot starve the rest of the queue.
+ for(let i=0;i<q.docs.length;i+=5)await Promise.all(q.docs.slice(i,i+5).map(async d=>{
+  try{await reconcileOnlinePayment({db,auth,orderId:d.data().orderId,now,send});checked++}
+  catch{failed++;await db.runTransaction(async tx=>{const s=await tx.get(d.ref);if(s.exists&&s.data().nextAt===d.data().nextAt)tx.update(d.ref,{nextAt:new Date(now().getTime()+86400000).toISOString(),lastFailedAt:now().toISOString()})}).catch(()=>{});}
+ }));
+ return {checked,failed};
 }

@@ -15,9 +15,9 @@ export async function realFinancePanel({root,api,owner=false,patients=[],patient
  section.append(e('h2',owner?'Financeiro':'Pagamentos e comprovantes'),feedback,label('De',from),label('Até',to),button('Atualizar',refresh));
  if(owner){
   const config=e('details');config.append(e('summary','Recebimento online — conta individual Mercado Pago'));
-  const status=e('p');config.append(status);const token=input('password');token.autocomplete='off';
-  config.append(label('Access Token de produção da sua conta Mercado Pago',token),button('Conectar / atualizar conta',async()=>{if(!confirm('Vincular esta conta para receber pagamentos dos seus próprios atendimentos?'))return;try{await api('finance_provider_connect',{accessToken:token.value,confirmed:true});status.textContent='Conta de recebimento conectada.'}finally{token.value=''}}));
-  section.append(config);api('finance_provider_status').then(x=>status.textContent=x.connected?'Conta conectada: '+x.merchantId:'Nenhuma conta conectada.').catch(err=>status.textContent=err.message);
+  const status=e('p');config.append(status);const token=input('password'),webhook=input('password');token.autocomplete=webhook.autocomplete='off';
+  config.append(label('Access Token de produção da sua conta Mercado Pago',token),label('Segredo de assinatura Webhook (opcional; mantenha em branco para conservar)',webhook),e('p','Configure notificações de Orders no Mercado Pago com o endereço '+location.origin+'/api/finance-reconcile. A conferência também é executada automaticamente.'),button('Conectar / atualizar conta',async()=>{if(!confirm('Vincular esta conta para receber pagamentos dos seus próprios atendimentos?'))return;try{await api('finance_provider_connect',{accessToken:token.value,webhookSecret:webhook.value,confirmed:true});status.textContent='Conta de recebimento conectada.'}finally{token.value=webhook.value=''}}));
+  section.append(config);api('finance_provider_status').then(x=>status.textContent=x.connected?'Conta conectada: '+x.merchantId+(x.webhookConfigured?' • Webhook configurado':' • Webhook ainda não configurado'):'Nenhuma conta conectada.').catch(err=>status.textContent=err.message);
   const kind=select([['income','Receita'],['expense','Despesa']]),patient=select([['','Selecione']]),value=input('number'),date=input('date',day()),due=input('date',day()),category=input('text');
   value.min='0.01';value.max='1000000';value.step='0.01';category.maxLength=100;
   const populate=()=>{const prior=patient.value||patientId;patient.replaceChildren();for(const [v,t] of [['','Selecione'],...patients.map(p=>[p.id,p.displayName||p.name])]){const o=e('option',t);o.value=v;patient.append(o)}patient.value=prior};populate();
@@ -30,6 +30,11 @@ export async function realFinancePanel({root,api,owner=false,patients=[],patient
    if(JSON.stringify(payload)!==prior){prior=JSON.stringify(payload);requestId=crypto.randomUUID()}
    await api('finance_add_real',{...payload,operationId:requestId});category.value=value.value='';prior='';feedback.textContent='Lançamento registrado.';await refresh();
   }));section.append(add);
+  const clinic=e('details');clinic.append(e('summary','Consolidado financeiro da clínica — somente totais autorizados'));
+  const email=input('email'),reference=input('text'),days=input('number','30'),grants=e('div'),aggregate=e('p');
+  clinic.append(e('p','Cada profissional autoriza explicitamente outro profissional da mesma clínica. Nenhum nome de paciente ou lançamento individual é compartilhado.'),label('E-mail do profissional destinatário',email),label('Referência da autorização',reference),label('Prazo (dias; máximo 90)',days),button('Autorizar consulta de totais',async()=>{if(!confirm('Autoriza o compartilhamento de totais financeiros?'))return;await api('finance_report_grant',{email:email.value,reference:reference.value,days:Number(days.value),confirmed:true});await showGrants()}),button('Atualizar autorizações',()=>showGrants()),grants,button('Consultar consolidado no período',async()=>{const d=await api('finance_clinic_report',scope());aggregate.textContent=d.ownerCount+' profissional(is) • Recebido: '+money(d.totals.receipts)+' • Pago: '+money(d.totals.expenses)+' • A receber: '+money(d.totals.receivable)+' • A pagar: '+money(d.totals.payable)+' • Em conferência: '+money(d.totals.review)}),aggregate);
+  async function showGrants(){const d=await api('finance_report_grants');grants.replaceChildren();for(const g of d.grants.filter(x=>x.active)){const row=e('p',g.recipientUid+' até '+g.expiresAt.slice(0,10));row.append(button('Revogar',async()=>{await api('finance_report_revoke',{recipientUid:g.recipientUid});await showGrants()}));grants.append(row)}}
+  section.append(clinic);
   section.append(button('Exportar relatório CSV',()=>{
    const esc=v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,"'$&").replace(/"/g,'""')+'"';
    const csv=[['Data','Vencimento','Tipo','Paciente','Categoria','Valor em R$','Situação','Método'],...last.map(x=>[x.date,x.dueDate,x.kind,x.patientName,x.category,(x.cents/100).toFixed(2),labels[x.status],methods[x.method]])].map(r=>r.map(esc).join(';')).join('\n');
@@ -62,7 +67,21 @@ export async function realFinancePanel({root,api,owner=false,patients=[],patient
     const d=await api('portal_finance_checkout',{id:x.id});const a=e('a','Abrir checkout seguro');a.href=d.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a);
    }),button('Consultar pagamento',async()=>{await api('portal_finance_verify',{id:x.id});await refresh()}));
    if(owner&&x.checkout?.orderId)row.append(button('Conferir no provedor',async()=>{await api('finance_checkout_verify',{id:x.id});await refresh()}));
-   if(x.status==='paid'&&x.kind==='income')row.append(button('Imprimir comprovante',()=>receipt(x.id)));
+   if(x.status==='paid'&&x.kind==='income'){
+    row.append(button('Imprimir comprovante',()=>receipt(x.id)));
+    if(owner){
+     const fiscal=e('details');fiscal.append(e('summary','Documento fiscal • '+({issued:'Emissão registrada',cancelled:'Cancelamento registrado',not_recorded:'Sem registro'}[x.fiscalStatus]||'Sem registro')));
+     const data=e('div');fiscal.append(button('Consultar / registrar documento oficial',async()=>{
+      const d=await api('finance_fiscal_read',{id:x.id});data.replaceChildren(e('p','Pagamento: '+money(d.payment.cents)+' • '+d.payment.patientName+(d.payment.patientCpf?' • CPF do beneficiário: '+d.payment.patientCpf:'')),e('p','Emita o documento no canal oficial aplicável ao seu enquadramento. Confirme também o CPF do responsável pelo pagamento.'));
+      const a=e('a','Receita Federal — Receita Saúde');a.href='https://www.gov.br/receitafederal/pt-br';a.target='_blank';a.rel='noopener noreferrer';data.append(a);
+      const type=select([['receita_saude','Receita Saúde'],['nfse','NFS-e']]),ref=input('text',d.fiscal?.reference||''),date=input('date',d.fiscal?.issuedDate||day());
+      if(d.fiscal)type.value=d.fiscal.documentType;
+      data.append(label('Documento oficial emitido',type),label('Número / identificador oficial',ref),label('Data da emissão',date));
+      const issued=d.fiscal?.status==='issued';for(const n of [type,ref,date])n.disabled=issued;
+      data.append(button(issued?'Registrar cancelamento efetuado no canal oficial':'Registrar emissão já efetuada',async()=>{if(!confirm('Confirmo que a operação já foi realizada no sistema fiscal oficial.'))return;await api('finance_fiscal_record',{id:x.id,version:x.version,documentType:type.value,reference:ref.value,issuedDate:date.value,status:issued?'cancelled':'issued',confirmed:true});await refresh()}));
+     }),data);row.append(fiscal);
+    }
+   }
    rows.append(row);
   }
  }

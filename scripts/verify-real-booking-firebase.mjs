@@ -71,8 +71,24 @@ try{
  assert.equal((await db.doc(base+'/patients/'+win.patientId+'/finance/portal_'+id).get()).data().status,'cancelled');
  await call('ownerA','intake_cancel',{id:win.requestId});
  await assert.rejects(call(win.uid,'real_booking_access',{requestId:win.requestId}),/Forbidden/);
+ // Validate actual Firestore transactions for the new specialty and planning workflows.
+ const patientId=loser.patientId,scope={patientId};
+ const clinical=await call('ownerA','record_add',{...scope,kind:'assessment',modality:'therapy',specialty:'voice',fields:{observations:'Fictitious'},measurements:{mpt:9.5},session:{date:'2026-12-24'},confirmed:true,requestId:randomUUID(),version:0});
+ const template=await call('ownerA','protocol_publish',{title:'Original fictitious protocol',edition:'1',reference:'Own synthetic test',licensed:true,operationId:randomUUID(),fields:[{key:'n',label:'Measured length',type:'number',min:0,max:100,required:true}]});
+ const protocol=await call('ownerA','protocol_apply',{...scope,templateId:template.id,version:0,answers:{n:5},interpretation:'Fictitious',session:{date:'2026-12-24'},confirmed:true});
+ const draft=await call('ownerA','ai_real_manual',{...scope,kind:'monthly',period:'2027-01',summary:'Fictitious plan',suggestions:['Review synthetic observations'],limitations:['Test only'],sourceIds:[clinical.recordId],operationId:randomUUID()});
+ const approved=await call('ownerA','ai_real_review',{...scope,id:draft.id,version:0,decision:'approve',confirmed:true,summary:'Reviewed synthetic plan',suggestions:['Review'],limitations:['Test only']});
+ const paths=[clinical.recordId,protocol.id,approved.recordId].map(id=>base+'/patients/'+patientId+'/records/'+id);
+ for(const path of paths){const d=(await db.doc(path).get()).data();assert(d.protectedV1);assert(!d.fields);assert(!d.measurements);}
+ const history=await call('ownerA','detail',scope);assert(history.records.some(r=>r.id===approved.recordId&&r.fields.Resumo==='Reviewed synthetic plan'));
+ await assert.rejects(call('ownerB','detail',{...scope,ownerUid:'ownerA'}),/Forbidden/);
+ const invoice=await call('ownerA','finance_add_real',{...scope,kind:'income',date:slot.date,dueDate:slot.date,cents:5000,category:'Synthetic',operationId:randomUUID()});
+ await call('ownerA','finance_settle_real',{id:invoice.id,version:0,method:'pix',reference:'Synthetic bank proof',confirmed:true});
+ await call('ownerA','finance_fiscal_record',{id:invoice.id,version:1,documentType:'receita_saude',status:'issued',reference:'SYNTHETIC-NOT-OFFICIAL',issuedDate:'2026-12-24',confirmed:true});
+ const fi=await db.doc(base+'/financeEntries/'+invoice.id).get();assert(fi.data().fiscalRecord.protectedV1);assert.equal(fi.data().fiscalStatus,'issued');
+ await assert.rejects(call('ownerB','finance_fiscal_read',{id:invoice.id}),/Forbidden/);
  // Rules deny every direct clinical read/write, even for the legitimate account.
- const protectedPaths=[base+'/patients/'+win.patientId,base+'/agenda/'+id,base+'/agendaDays/'+slot.date,base+'/realBookingSlots/'+first.id,'portalRegistrations/'+win.uid+'/requests/'+win.requestId,'productionProfessionalWorkspaces/ownerA'];
+ const protectedPaths=[base+'/patients/'+win.patientId,base+'/agenda/'+id,base+'/agendaDays/'+slot.date,base+'/realBookingSlots/'+first.id,'portalRegistrations/'+win.uid+'/requests/'+win.requestId,'productionProfessionalWorkspaces/ownerA',...paths,base+'/financeEntries/'+invoice.id];
  for(const ctx of [lab.unauthenticatedContext(),lab.authenticatedContext(win.uid,{email_verified:true}),lab.authenticatedContext('ownerA',{email_verified:true}),lab.authenticatedContext('ownerB')]){
   const client=ctx.firestore();
   for(const path of protectedPaths){await assertFails(getDoc(doc(client,path)));await assertFails(setDoc(doc(client,path),{tamper:true}));}

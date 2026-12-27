@@ -1,9 +1,10 @@
 // Server-only. Adapters must enforce authenticated tenant/patient access.
-const kinds = new Set(['therapy','next_session','home','progress']);
+const kinds = new Set(['therapy','next_session','home','progress','monthly']);
 const descriptors={
  therapy:'Plano terapêutico: objetivos mensuráveis, estratégias, recursos, critérios de acompanhamento e limites.',
  next_session:'Próxima sessão: objetivos, duração sugerida, atividades graduadas, materiais, adaptações e observação.',
  home:'Plano domiciliar: orientações claras, atividades seguras e supervisionadas, materiais simples e sinais de interrupção.',
+ monthly:'Planejamento mensal: organize objetivos e atividades em semanas, critérios de acompanhamento e reavaliação, sem inventar datas ou frequência de atendimentos.',
  progress:'Análise longitudinal: descreva somente fatos documentados, compare registros sem diagnosticar, diferencie progresso, estabilidade e falta de evidência.'
 };
 export function createClinicalEngine({authorize,loadContext,saveDraft,complete,audit,beforeComplete=async()=>{}}) {

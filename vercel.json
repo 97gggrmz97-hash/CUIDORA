@@ -76,12 +76,22 @@
     {
       "path": "/api/backup-check",
       "schedule": "0 6 1,15 * *"
+    },
+    {
+      "path": "/api/finance-reconcile",
+      "schedule": "30 8 * * *"
     }
   ],
   "installCommand": "npm install && npm test",
   "functions": {
     "api/backup-check.js": {
       "maxDuration": 300
+    },
+    "api/finance-reconcile.js": {
+      "maxDuration": 120
+    },
+    "api/patient-records.js": {
+      "maxDuration": 60
     }
   }
 }

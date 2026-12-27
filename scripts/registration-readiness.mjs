@@ -27,16 +27,16 @@ async function main(){
   };
   const cfg=await read();
   if(cfg.subtype!=='IDENTITY_PLATFORM'){
-   report(cfg.subtype==='FIREBASE_AUTH'?'FIREBASE_AUTH_ONLY':'IDENTITY_PLATFORM_NOT_CONFIRMED');return;
+   report(cfg.subtype==='FIREBASE_AUTH'?'FIREBASE_AUTH_ONLY':'IDENTITY_PLATFORM_NOT_CONFIRMED');process.exitCode=1;return;
   }
   const enabled=c=>c.mfa?.providerConfigs?.some(p=>p.totpProviderConfig&&p.state==='ENABLED');
   if(enabled(cfg)){report('TOTP_ENABLED');return}
-  if(!process.argv.includes('--enable-totp')){report('TOTP_OFF');return}
+  if(!process.argv.includes('--enable-totp')){report('TOTP_OFF');process.exitCode=1;return}
   const providers=cfg.mfa?.providerConfigs||[];
-  if(providers.some(p=>p.totpProviderConfig)){report('EXISTING_TOTP_CONFIGURATION_REVIEW');return}
+  if(providers.some(p=>p.totpProviderConfig)){report('EXISTING_TOTP_CONFIGURATION_REVIEW');process.exitCode=1;return}
   const mfa={...cfg.mfa,providerConfigs:[...providers,{state:'ENABLED',totpProviderConfig:{adjacentIntervals:1}}]};
   const response=await fetch(url+'?updateMask=mfa',{headers,method:'PATCH',body:JSON.stringify({mfa}),signal:AbortSignal.timeout(10000)});
-  report(response.ok&&enabled(await read())?'TOTP_ENABLED':'TOTP_UNAVAILABLE');
+  const ok=response.ok&&enabled(await read());report(ok?'TOTP_ENABLED':'TOTP_UNAVAILABLE');if(!ok)process.exitCode=1;
  }finally{await deleteApp(app)}
 }
 main().catch(()=>{report('READINESS_UNAVAILABLE');process.exitCode=1});

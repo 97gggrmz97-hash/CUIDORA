@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {patientService} from './patient-records.mjs';
 import {pack} from './clinical-storage.mjs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHmac} from 'node:crypto';
+import {clinicalAI} from './clinical-ai-real.mjs';
+import {realFinance,reconcileOnlinePayment,orderIndexRef,verifyWebhook} from './finance-real.mjs';
+import {unpack} from './clinical-storage.mjs';
 
 process.env.CUIDORA_CLINICAL_KEY_V1='ab'.repeat(32);
 function setup(){
@@ -176,4 +179,107 @@ test('portal documents explicitly scoped to authorized link and revoked, notice 
  await assert.rejects(invoke('family',{action:'portal_notice_update',requestId:'req1',email:true,whatsapp:true}),/Invalid contact/);
  const s=await owner('publish',slot);await guest('book',{slotId:s.id,...op()});assert([...m.keys()].some(k=>k.startsWith('clinicalNoticeOutbox/')));
  const k=await invoke('one',{action:'recovery_key'}),k2=await invoke('two',{action:'recovery_key'});assert.notEqual(k.key,k2.key);await assert.rejects(invoke('family',{action:'recovery_key'}),/Forbidden/);
+});
+
+test('specialty measurements, versioned custom protocol, immutable encrypted records, cross-clinic denial',async()=>{
+ const {invoke,m}=setup(),p='p1',patient=base+'patients/'+p;
+ const locked={patientId:p,kind:'assessment',modality:'therapy',specialty:'voice',fields:{observations:'Fictitious'},measurements:{mpt:12.4},session:{date:'2026-12-24'},confirmed:true,requestId:randomUUID(),version:0};
+ const r=await invoke('one',{action:'record_add',...locked});assert.equal(m.get(patient+'/records/'+r.recordId).measurements,undefined);
+ assert.equal((await invoke('one',{action:'detail',patientId:p})).records.find(x=>x.id===r.recordId).measurements.mpt,12.4);
+ await assert.rejects(invoke('one',{action:'draft_save',...locked,measurements:{mpt:-2}}),/measurements/);
+ const template={action:'protocol_publish',title:'Original observation',edition:'v1',reference:'Own template',licensed:true,operationId:randomUUID(),fields:[{key:'x',label:'Recorded length',type:'number',min:0,max:20,unit:'s',required:true},{key:'y',label:'Observed response',type:'choice',options:['a','b']}]};
+ const t=await invoke('one',template);assert.deepEqual(await invoke('one',template),t);
+ assert.equal((await invoke('two',{action:'protocol_list'})).templates.length,0);
+ await assert.rejects(invoke('two',{action:'protocol_get',patientId:'p3',templateId:t.id}),/Forbidden/);
+ const d={patientId:p,templateId:t.id,version:0,answers:{x:6,y:'a'},interpretation:'Fictitious assessment',session:{date:'2026-12-24'}};
+ const saved=await invoke('one',{action:'protocol_draft',...d});assert.equal(saved.version,1);
+ await assert.rejects(invoke('one',{action:'protocol_apply',...d,confirmed:true}),/version/);
+ await assert.rejects(invoke('one',{action:'protocol_apply',...d,version:1,answers:{x:21},confirmed:true}),/answers/);
+ const f=await invoke('one',{action:'protocol_apply',...d,version:1,confirmed:true});
+ assert(!JSON.stringify(m.get(patient+'/records/'+f.id)).includes('Fictitious assessment'));
+ assert.equal((await invoke('one',{action:'detail',patientId:p})).records.find(x=>x.id===f.id).fields['Interpretação profissional'],'Fictitious assessment');
+ await assert.rejects(invoke('family',{action:'protocol_get',patientId:p,templateId:t.id}),/Forbidden/);
+});
+test('ABFW requires license, saves validated encrypted draft and appends finalized assessment',async()=>{
+ const {invoke,m}=setup(),patientId='p1';
+ assert.equal((await invoke('one',{action:'abfw_load',patientId})).licensed,false);
+ const rows=Array.from({length:34},()=>({status:'not_produced',transcription:'',notes:'',correct:0,omission:0,substitution:0,distortion:0}));
+ const form={patientId,mode:'naming',rows,position:0,analysis:{inventory:'Fictitious review'},draftVersion:0};
+ await assert.rejects(invoke('one',{action:'abfw_save',...form}),/Forbidden/);
+ await invoke('one',{action:'abfw_license',patientId,licensed:true,edition:'Fictitious authorized edition',reference:'Internal test'});
+ assert.equal((await invoke('one',{action:'abfw_save',...form})).version,1);
+ await assert.rejects(invoke('one',{action:'abfw_finalize',...form,draftVersion:1}),/confirmation/);
+ const result=await invoke('one',{action:'abfw_finalize',...form,draftVersion:1,confirmed:true});
+ const path=base+'patients/p1/records/'+result.id;
+ assert.equal(m.get(path).kind,'abfw');assert.equal(m.get(path).rows,undefined);
+ assert.equal((await invoke('one',{action:'abfw_get_record',patientId,recordId:result.id})).rows.length,34);
+ await assert.rejects(invoke('two',{action:'abfw_get_record',patientId:'p3',recordId:result.id}),/Forbidden/);
+});
+test('manual clinical plans require approval, reject other professionals and preserve history; external AI fails closed',async()=>{
+ const {invoke,m}=setup(),patientId='p1';
+ const plan={patientId,kind:'monthly',period:'2027-01',summary:'Fictitious monthly plan',suggestions:['Original objective'],limitations:['Professional review'],sourceIds:[],operationId:randomUUID()};
+ const d=await invoke('one',{action:'ai_real_manual',...plan});
+ assert.equal((await invoke('one',{action:'ai_real_list',patientId})).plans[0].status,'pending_review');
+ assert.equal([...m.keys()].filter(k=>k.startsWith(base+'patients/p1/records/')).length,0);
+ await assert.rejects(invoke('two',{action:'ai_real_review',patientId:'p3',id:d.id,version:0,decision:'approve',confirmed:true,...plan}),/Forbidden/);
+ await assert.rejects(invoke('one',{action:'ai_real_generate',...plan,confirmed:true,deidentified:true,sources:[]}),/AI privacy review/);
+ const approved=await invoke('one',{action:'ai_real_review',patientId,id:d.id,version:0,decision:'approve',confirmed:true,...plan,summary:'Approved fictitious plan'});
+ const r=m.get(base+'patients/p1/records/'+approved.recordId);assert.equal(r.kind,'clinical_plan');assert(!JSON.stringify(r).includes('Approved fictitious plan'));
+ const h=await invoke('one',{action:'detail',patientId});assert.equal(h.records[0].fields.Resumo,'Approved fictitious plan');
+ await assert.rejects(invoke('one',{action:'ai_real_review',patientId,id:d.id,version:0,decision:'approve',confirmed:true,...plan}),/version/);
+});
+test('fiscal reconciliation is manual official-record tracking only; cross-clinic finance aggregates require grant',async()=>{
+ const {invoke,m}=setup();
+ const payment={action:'finance_add_real',kind:'income',patientId:'p1',cents:5000,date:slot.date,dueDate:slot.date,category:'Serviço',...op()};
+ const {id}=await invoke('one',payment);
+ await invoke('one',{action:'finance_settle_real',id,version:0,method:'pix',reference:'Bank proof',confirmed:true});
+ const official={action:'finance_fiscal_record',id,version:1,documentType:'receita_saude',reference:'TEST-ONLY',issuedDate:'2026-12-24',status:'issued',confirmed:true};
+ await invoke('one',official);assert.equal(m.get(base+'financeEntries/'+id).fiscalStatus,'issued');assert(!JSON.stringify(m.get(base+'financeEntries/'+id)).includes('TEST-ONLY'));
+ assert.equal((await invoke('one',{action:'finance_fiscal_read',id})).fiscal.reference,'TEST-ONLY');
+ await assert.rejects(invoke('two',{action:'finance_fiscal_read',id}),/Forbidden/);
+ await assert.rejects(invoke('one',{action:'finance_report_grant',email:'two@example.test',reference:'Consent',days:5,confirmed:true}),/Forbidden/);
+ m.get('productionProfessionalApplications/two').clinic.id='A';
+ await invoke('one',{action:'finance_report_grant',email:'two@example.test',reference:'Test grant',days:5,confirmed:true});
+ const consolidated=await invoke('two',{action:'finance_clinic_report',...range});assert.equal(consolidated.totals.receipts,5000);assert.equal(consolidated.ownerCount,2);
+ await invoke('one',{action:'finance_report_revoke',recipientUid:'two'});assert.equal((await invoke('two',{action:'finance_clinic_report',...range})).totals.receipts,0);
+});
+test('Claude real route sends only clinician-typed summaries and aliases, persists draft, revocation blocks provider',async()=>{
+ const {invoke,m,db,now}=setup(),patientId='p1',ref=db.doc(base+'patients/'+patientId);
+ const {recordId}=await invoke('one',{action:'record_add',patientId,kind:'evolution',modality:'therapy',fields:{observations:'Raw confidential synthetic patient text'},session:{date:'2026-12-24',start:'08:00',end:'08:40'},confirmed:true,requestId:randomUUID(),version:0});
+ const deps={db,uid:'one',ref,now,check:async tx=>[await tx.get(db.doc('productionProfessionalApplications/one')),await tx.get(db.doc('productionProfessionalWorkspaces/one'))],permission:async tx=>unpack(ref.path,(await tx.get(ref)).data()),log:()=>{},env:{CUIDORA_AI_REAL_ENABLED:'true',CUIDORA_AI_PRIVACY_REVIEWED:'true',ANTHROPIC_API_KEY:'mock',ANTHROPIC_MODEL:'mock'}};
+ let calls=0;
+ const complete=async({input})=>{calls++;const parsed=JSON.parse(input);assert.equal(parsed.records[0].id,'R1');assert(!input.includes(recordId));assert(!input.includes('Raw confidential'));assert(!input.includes('p1'));return {summary:'Fictitious suggested plan',suggestions:['Review'],limitations:['Limited'],sourceIds:['R1']}};
+ const b={action:'ai_real_generate',kind:'home',operationId:randomUUID(),sources:[{id:recordId,text:'Fictitious deidentified summary'}],deidentified:true,confirmed:true};
+ await assert.rejects(clinicalAI({...deps,complete},b),/Forbidden/);assert.equal(calls,0);
+ await invoke('one',{action:'ai_real_authorize',patientId,active:true,confirmed:true,reference:'Synthetic consent'});
+ const draft=await clinicalAI({...deps,complete},b);assert.equal(draft.status,'pending_review');assert.equal(calls,1);
+ assert.equal((await clinicalAI({...deps,complete},b)).id,draft.id);assert.equal(calls,1);
+ const stored=m.get(ref.path+'/clinicalPlans/'+draft.id);assert.equal(stored.summary,undefined);
+ await invoke('one',{action:'ai_real_authorize',patientId,active:false,confirmed:true,reference:'Synthetic revoked'});
+ await assert.rejects(clinicalAI({...deps,complete},{...b,operationId:randomUUID()}),/Forbidden/);assert.equal(calls,1);
+});
+test('online checkout, signed webhook, reconciliation and repeat notification use provider-verified amount only',async()=>{
+ const {invoke,db,auth,now,m,owner,guest}=setup(),s=await owner('publish',slot),booking=await guest('book',{slotId:s.id,...op()}),entryId='portal_'+booking.id;
+ const merchant='98765',accessToken='APP_USR-'+ 'x'.repeat(30),secret='test-secret-with-enough-length';
+ const check=async tx=>[await tx.get(db.doc('productionProfessionalApplications/one')),await tx.get(db.doc('productionProfessionalWorkspaces/one'))];
+ let reference,paid=false,corrupt=false;
+ const orderId='ORDSYNTHETIC123';
+ const send=async(url,options)=>{
+  assert(url.startsWith('https://api.mercadopago.com'));assert.equal(options.headers.Authorization,'Bearer '+accessToken);
+  const response=url.endsWith('/users/me')?{id:merchant,site_id:'MLB'}:{
+   id:orderId,external_reference:reference,total_amount:corrupt?'1.00':'125.00',currency:'BRL',user_id:merchant,status:paid?'processed':'created',status_detail:paid?'accredited':'created',total_paid_amount:paid?'125.00':'0.00',checkout_url:'https://www.mercadopago.com.br/checkout/test',transactions:{payments:paid?[{amount:'125.00',status:'processed',status_detail:'accredited'}]:[]}
+  };
+  if(options.method==='POST'){const b=JSON.parse(options.body);reference=b.external_reference;response.external_reference=reference;assert.equal(b.capture_mode,'automatic_async');assert.equal(b.total_amount,'125.00');assert(!JSON.stringify(b).includes('p1'))}
+  return {ok:true,json:async()=>response};
+ };
+ await realFinance({db,auth,claims:{uid:'one'},check,now,send},{action:'finance_provider_connect',accessToken,webhookSecret:secret,confirmed:true});
+ await realFinance({db,auth,claims:{uid:'family',email:'family@example.test',email_verified:true},now,send},{action:'portal_finance_checkout',requestId:'req1',id:entryId});
+ assert(m.has(orderIndexRef(db,orderId).path));
+ const ts=String(Math.floor(now().getTime()/1000)),requestId='test-request',signature='ts='+ts+',v1='+createHmac('sha256',secret).update('id:'+orderId.toLowerCase()+';request-id:'+requestId+';ts:'+ts+';').digest('hex');
+ assert(verifyWebhook({orderId,requestId,signature,secret,now:now().getTime()}));assert(!verifyWebhook({orderId,requestId,signature,secret:'wrong-secret-value-',now:now().getTime()}));
+ await assert.rejects(reconcileOnlinePayment({db,auth,orderId,now,send,webhook:{requestId,signature:signature.replace(/.$/,'z')}}),/Forbidden/);
+ paid=true;corrupt=true;await assert.rejects(reconcileOnlinePayment({db,auth,orderId,now,send}),/integrity/);assert.equal(m.get(base+'financeEntries/'+entryId).status,'pending');
+ corrupt=false;await reconcileOnlinePayment({db,auth,orderId,now,send,webhook:{requestId,signature}});
+ const ledger=m.get(base+'financeEntries/'+entryId);assert.equal(ledger.status,'paid');assert.equal(m.get(base+'patients/p1/finance/'+entryId).status,'paid');
+ await reconcileOnlinePayment({db,auth,orderId,now,send});assert.equal(m.get(base+'financeEntries/'+entryId).version,ledger.version);
 });

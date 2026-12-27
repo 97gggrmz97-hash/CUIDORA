@@ -1,3 +1,7 @@
+import {clinicFinance,clinicFinanceActions} from './finance-clinic.mjs';
+import {specialtySchemas,validateMeasurements} from './specialty-data.mjs';
+import {clinicalProtocols,protocolLibraryActions,protocolPatientActions} from './clinical-protocols.mjs';
+import {clinicalAI,clinicalAIActions} from './clinical-ai-real.mjs';
 import {noticeSettings,noticeEvent,noticeGuestActions,noticeOwnerActions} from './clinical-notices.mjs';
 
 import { authorizeRealBooking } from './portal-booking-real.mjs';
@@ -21,7 +25,7 @@ const states=['active','suspended','closed'];
 export function clinicalFields(b,draft=false){if(!['anamnesis','assessment','evolution','exam'].includes(b.kind))throw Error('Invalid type');const modality=b.modality??'therapy';if(!['therapy','exam','consult','assessment'].includes(modality)||b.kind==='exam'&&modality!=='exam'||b.kind==='assessment'&&!['therapy','assessment'].includes(modality)||b.kind==='evolution'&&modality!=='therapy')throw Error('Invalid modality');const specialized=b.kind==='assessment'?assessmentFields[b.specialty]:b.kind==='exam'?examFields[b.specialty]:null;if((b.kind==='assessment'||b.kind==='exam')&&!specialized)throw Error('Invalid specialty');const fields=b.kind==='evolution'?['observations','findings','goals','conduct','progress','next','custom']:b.kind==='anamnesis'?['complaint','history','development','health','communication','feeding','school','goals','pregnancy','birthHistory','hearing','sleep','voice','family','medications','priorCare','custom']:b.kind==='exam'?['observations',...specialized.map(x=>x[1]),'conclusion','referral','custom']:['observations',...(specialized||[]).map(x=>x[1]),'findings','goals','conduct','custom'];if(b.kind==='anamnesis'){
  for(const q of allQuestions)if(b.fields?.[q.key])fields.push(q.key);
  }
- if(!draft&&b.confirmed!==true)throw Error('Invalid confirmation');return {kind:b.kind,modality,specialty:specialized?b.specialty:null,fields:Object.fromEntries(fields.map(k=>[k,str(b.fields?.[k],6000,!draft&&(k===fields[0]||b.kind==='exam'&&k==='conclusion'))]))};}
+ if(!draft&&b.confirmed!==true)throw Error('Invalid confirmation');return {kind:b.kind,modality,specialty:specialized?b.specialty:null,measurements:specialized?validateMeasurements(b.specialty,b.measurements):{},fields:Object.fromEntries(fields.map(k=>[k,str(b.fields?.[k],6000,!draft&&(k===fields[0]||b.kind==='exam'&&k==='conclusion'))]))};}
 export function compatible(a,w,uid,sandbox=false){
  if(!a.exists||!w.exists)return false;
  const p=a.data(),s=w.data();
@@ -69,10 +73,12 @@ const financeGuest=financePatientActions.has(b.action);
  if(noticeOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error("Forbidden");return noticeSettings({db,auth,claims:c,check,now},b);}
  if(receptionOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return receptionService({db,auth,claims:c,check,now},b);}
  if(documentOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalDocuments({db,auth,claims:c,check,now},b);}
+ if(clinicFinanceActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicFinance({db,auth,claims:c,check,now},b);}
  if(financeOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realFinance({db,auth,claims:c,check,now},b);}
  if(ownerBookingActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realScheduling({db,auth,claims:c,check,now},b);}
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
  const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
+ if(protocolLibraryActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalProtocols({db,uid,check,now,log},b);}
  if(b.action.startsWith('intake_'))return admissions({db,uid,check,log,collection,now},b);
  if(b.action==='recovery_key'){
   if(sandbox)throw Error('Forbidden');const [a,w]=await check();
@@ -116,7 +122,7 @@ const financeGuest=financePatientActions.has(b.action);
  if(!id(b.patientId))throw Error('Invalid patient');
  const owner=b.ownerUid===undefined?uid:b.ownerUid;if(!id(owner))throw Error('Invalid owner');
  const ref=db.doc('clinicalWorkspaces/'+owner+'/patients/'+b.patientId);
- async function permission(tx){const [mine,local]=await check(tx);const p=await get(ref,tx);if(!p.exists||!sameWorkspace(p.data(),mine.data(),owner))throw Error('Forbidden');if(owner!==uid){const [g,a,w]=await Promise.all([get(ref.collection('shares').doc(uid),tx),get(db.doc('productionProfessionalApplications/'+owner),tx),get(db.doc('productionProfessionalWorkspaces/'+owner),tx)]);if(!currentGrant(g,uid,mine,local,a,w,owner,at()))throw Error('Forbidden');}return unpack(ref.path,p.data());}
+ async function permission(tx){const [mine,local]=await check(tx);const p=await get(ref,tx);if(!p.exists||!sameWorkspace(p.data(),mine.data(),owner)||!sandbox&&!p.data().protectedV1)throw Error('Forbidden');if(owner!==uid){const [g,a,w]=await Promise.all([get(ref.collection('shares').doc(uid),tx),get(db.doc('productionProfessionalApplications/'+owner),tx),get(db.doc('productionProfessionalWorkspaces/'+owner),tx)]);if(!currentGrant(g,uid,mine,local,a,w,owner,at()))throw Error('Forbidden');}return unpack(ref.path,p.data());}
  if(b.action==='detail'||b.action==='history'){
   return db.runTransaction(async tx=>{
    const p=await permission(tx),records=ref.collection('records');
@@ -141,6 +147,8 @@ const financeGuest=financePatientActions.has(b.action);
  }
 
  if(owner!==uid)throw Error('Forbidden');
+ if(protocolPatientActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalProtocols({db,uid,check,now,ref,permission,log},b);}
+ if(clinicalAIActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalAI({db,uid,check,now,ref,permission,log},b);}
  if(b.action==='consent_list'){return db.runTransaction(async tx=>{await permission(tx);const q=await tx.get(ref.collection('consents').orderBy('createdAt','desc').limit(100));log(tx,'consent_read',b.patientId);return {terms:q.docs.map(x=>({id:x.id,...unpack(x.ref.path,x.data())}))};});}
  if(b.action==='consent_create'){return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const a=await tx.get(app);const prof=a.data();let signer=p.name,person=p;const signerType=b.signerType;if(signerType==='guardian'){if(!id(b.guardianId))throw Error('Invalid signer');const g=await tx.get(ref.collection('guardians').doc(b.guardianId));if(!g.exists||unpack(g.ref.path,g.data()).legalRepresentative!==true||g.data().active===false)throw Error('Invalid signer');person=unpack(g.ref.path,g.data());signer=person.name;}else{const day=at().slice(0,10);const age=+day.slice(0,4)-+p.birthDate.slice(0,4)-(day.slice(5)<p.birthDate.slice(5)?1:0);if(age<18)throw Error('Invalid signer');}const data=consentFields({...b,cpf:person.cpf,address:person.address,phone:person.phone,place:p.city,date:at().slice(0,10)});const r=ref.collection('consents').doc();tx.create(r,{...pack(r.path,{...data,signer,patientName:p.name,birthDate:p.birthDate,professionalName:prof.name||prof.displayName||'',professionalCouncil:[prof.council,prof.registration,prof.region].filter(Boolean).join(' '),clauses}),templateVersion:consentVersion,status:'pending_signature',createdAt:at(),authorUid:uid});log(tx,'consent_created',b.patientId,{consentId:r.id});return {id:r.id};});}
  if(b.action==='consent_attach'){if(!id(b.consentId)||typeof b.pdf!=='string'||b.pdf.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.pdf))throw Error('Invalid PDF');const bytes=Buffer.from(b.pdf,'base64');if(bytes.length>2000000||bytes.subarray(0,5).toString()!=='%PDF-'||!bytes.subarray(-2048).toString().includes('%%EOF'))throw Error('Invalid PDF');const hash=createHash('sha256').update(bytes).digest('hex');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||x.data().status!=='pending_signature'||x.data().attachment)throw Error('Invalid status');const chunks=[];for(let i=0;i<bytes.length;i+=300000){const part=r.collection('signedPdf').doc(String(chunks.length));tx.create(part,pack(part.path,{base64:bytes.subarray(i,i+300000).toString('base64')}));chunks.push(part.id);}tx.update(r,{attachment:{hash,size:bytes.length,chunks,uploadedAt:at(),uploadedBy:uid}});log(tx,'consent_pdf_attached',b.patientId,{consentId:r.id,hash});return {ok:true};});}
@@ -201,22 +209,22 @@ const financeGuest=financePatientActions.has(b.action);
    if(b.action==='draft_get'){
     const current=last.status==='draft'?unpack(draft.path,last):null;
     log(tx,'draft_read',b.patientId,{kind:data.kind});
-    return {version,draft:current?{fields:current.fields,session:current.session,updatedAt:current.updatedAt}:null};
+    return {version,draft:current?{fields:current.fields,measurements:current.measurements||{},session:current.session,updatedAt:current.updatedAt}:null};
    }
    if(!id(b.requestId)||b.requestId.length<16)throw Error('Invalid request');
    if(last.requestId===b.requestId&&last.status===(final?'finalized':'draft'))return {version,recordId:last.recordId||null};
    if(b.version!==version)throw Error('Invalid version');
    const stamp=at(),next={authorUid:uid,version:version+1,updatedAt:stamp,requestId:b.requestId};
    if(!final){
-    tx.set(draft,{...next,status:'draft',...pack(draft.path,{fields:data.fields,session})});
+    tx.set(draft,{...next,status:'draft',...pack(draft.path,{fields:data.fields,measurements:data.measurements,session})});
     log(tx,'draft_saved',b.patientId,{kind:data.kind,version:next.version});
     return {version:next.version,updatedAt:stamp};
    }
    const author=(await tx.get(app)).data();
    const r=ref.collection('records').doc();
-   const {fields,...meta}=data;
+   const {fields,measurements,...meta}=data;
    const record={...meta,authorUid:uid,createdAt:stamp,status:'finalized',supersedes:b.supersedes||null,
-    ...pack(r.path,{fields,session,authorName:author.displayName||'',authorRegistration:[author.council,author.region,author.registration].filter(Boolean).join(' ')})};
+    ...pack(r.path,{fields,measurements,session,authorName:author.displayName||'',authorRegistration:[author.council,author.region,author.registration].filter(Boolean).join(' ')})};
    tx.create(r,record);
    tx.set(draft,{...next,status:'finalized',recordId:r.id});
    tx.update(ref,{updatedAt:stamp,lastRecordAt:stamp});

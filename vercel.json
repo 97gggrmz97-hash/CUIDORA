@@ -95,5 +95,5 @@
     }
   },
   "outputDirectory": "public",
-  "buildCommand": "node scripts/operational-preflight.mjs && npm run build"
+  "buildCommand": "node scripts/operational-preflight.mjs && node scripts/verify-clinical.mjs && npm run build"
 }

@@ -85,5 +85,6 @@ $('reg-update').onclick=()=>requests().catch(e=>msg(e.message));
 window.addEventListener('pagehide',exit);
 call('portal_status').then(d=>{
  if(d.enabled){$('reg-auth').hidden=false;msg('Use o e-mail informado à profissional. Para menores, o representante legal deve fazer a solicitação.')}
- else msg('Pré-cadastro clínico ainda indisponível. Não informe dados reais na demonstração.');
+ else msg('Pré-cadastro clínico ainda indisponível. Aguarde a liberação para informar dados reais.');
 }).catch(()=>msg('Cadastro temporariamente indisponível.'));
+

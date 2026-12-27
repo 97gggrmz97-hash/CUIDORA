@@ -1,10 +1,10 @@
 import {authenticate,enroll} from './modules/enrollment/factor.mjs';
-import {account,adminPanel,btn} from './modules/enrollment/account-ui.mjs?v=34';
+import {account,adminPanel,btn} from './modules/enrollment/account-ui.mjs?v=35';
 const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug';
 let second=false;
 import {renderDemo} from '/demo-panel.mjs?v=44';
 import {authMessage} from '/modules/enrollment/auth-messages.mjs';
-const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin';let token=null;
+const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin',homologation=document.body.dataset.mode==='homologation';let token=null;
 const message=x=>$('status').textContent=x;
 function el(tag,value){const e=document.createElement(tag);if(value!=null)e.textContent=value;return e;}
 async function api(action,params={}){const r=await fetch('/api/professional-enrollment',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action,...params}),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
@@ -41,6 +41,8 @@ async function render(after=null){
   container.append(btn('Sair',showLogin));account(container,d,api,()=>render(),factor);
  };
  if(d.status!=='approved'){standalone();return}
+ if(homologation&&(d.clinicalEnabled||d.clinicalStatus==='mfa_required')){standalone();root.prepend(el('p','Conta com atendimento real. Use exclusivamente a área profissional oficial.'));return}
+ if(!homologation&&!d.clinicalEnabled){standalone();root.prepend(el('p',d.clinicalStatus==='mfa_required'?'Ative a autenticação em duas etapas e entre novamente para acessar a clínica.':d.clinicalStatus==='account_pending'?'Seu cadastro está aprovado. Solicite à administração a liberação individual do atendimento.':'Atendimento clínico temporariamente bloqueado. Seu cadastro profissional está disponível; não insira dados de pacientes.'));return}
  try{await renderDemo(root,token,{...d,openAccount})}
  catch(e){standalone();root.prepend(el('p','Área de atendimento indisponível. Seu cadastro continua acessível.'))}
 }
@@ -51,5 +53,6 @@ $('logout').onclick=showLogin;
 window.addEventListener('pageshow',e=>{if(e.persisted)showLogin();});
 $('show-password').onchange=()=>{$('password').type=$('show-password').checked?'text':'password';};
 $('reset-password').onclick=async()=>{if(!$('email').reportValidity())return;const b=$('reset-password');b.disabled=true;try{const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestType:'PASSWORD_RESET',email:$('email').value.trim()}),cache:'no-store'});const d=await r.json();if(!r.ok&&!['EMAIL_NOT_FOUND','INVALID_LOGIN_CREDENTIALS'].includes(d.error?.message))throw Error(authMessage(d.error?.message,'sendOobCode'));$('password').value='';message('Se houver uma conta elegível, você receberá um link de recuperação por e-mail. Confira também o spam. Depois, volte aqui e entre com a nova senha.');}catch(e){message(e.message)}finally{b.disabled=false;}};
+
 
 

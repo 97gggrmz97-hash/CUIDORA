@@ -1,5 +1,5 @@
 // Explicit integration check for a deployment build. No HTTP handler or access to existing records.
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHmac} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {initializeApp,cert,deleteApp} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
@@ -11,6 +11,32 @@ import assert from 'node:assert/strict';
 const report=msg=>console.log('CUIDORA_CHECK '+msg);
 let stage='configuration',app,firestore,auth,root;
 const created=[];
+function totp(secret,epoch=Date.now()){
+ const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits=0,acc=0;const bytes=[];
+ for(const ch of secret.replace(/=+$/,'').toUpperCase()){
+  const value=alphabet.indexOf(ch);if(value<0)throw Error('Invalid TOTP encoding');
+  acc=(acc<<5)|value;bits+=5;if(bits>=8){bits-=8;bytes.push((acc>>bits)&255)}
+ }
+ const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(Math.floor(epoch/30000)));
+ const digest=createHmac('sha1',Buffer.from(bytes)).update(counter).digest(),offset=digest.at(-1)&15;
+ return String((digest.readUInt32BE(offset)&0x7fffffff)%1000000).padStart(6,'0');
+}
+async function checkFactor(key,idToken,email,password,auth,uid){
+ const request=async(version,path,payload)=>{
+  const response=await fetch('https://identitytoolkit.googleapis.com/'+version+'/accounts'+path+'?key='+key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(12000)});
+  const value=await response.json();if(!response.ok)throw Error('MFA request rejected');return value;
+ };
+ const s=(await request('v2','/mfaEnrollment:start',{idToken,totpEnrollmentInfo:{}})).totpSessionInfo;
+ assert(s?.sharedSecretKey&&s.sessionInfo);
+ const usedAt=Date.now();await request('v2','/mfaEnrollment:finalize',{idToken,displayName:'Validation only',totpVerificationInfo:{sessionInfo:s.sessionInfo,verificationCode:totp(s.sharedSecretKey,usedAt)}});
+ const start=await request('v1',':signInWithPassword',{email,password,returnSecureToken:true});
+ assert(!start.idToken&&start.mfaPendingCredential);const f=start.mfaInfo?.find(v=>v.totpInfo!=null);assert(f?.mfaEnrollmentId);
+ const wait=(Math.floor(usedAt/30000)+1)*30000-Date.now()+1000;if(wait>0)await new Promise(r=>setTimeout(r,wait));
+ const result=await request('v2','/mfaSignIn:finalize',{mfaPendingCredential:start.mfaPendingCredential,mfaEnrollmentId:f.mfaEnrollmentId,totpVerificationInfo:{verificationCode:totp(s.sharedSecretKey)}});
+ const verified=await auth.verifyIdToken(result.idToken,true);assert.equal(verified.uid,uid);assert.equal(verified.firebase?.sign_in_second_factor,'totp');
+ report('ACTUAL_TOTP_ENROLL_SIGNIN_VERIFIED');
+}
+
 async function check(){
  if(process.env.VERCEL_ENV!=='production'){report('PREVIEW_NO_DATA');return}
  const config=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');
@@ -21,12 +47,12 @@ async function check(){
  const key=(await readFile('cadastro.mjs','utf8')).match(/const key='([^']+)'/)[1];
  root=firestore.collection('registrationValidation').doc(randomUUID());
  const db={doc:path=>firestore.doc(root.path+'/'+path),collection:path=>firestore.collection(root.path+'/'+path),runTransaction:fn=>firestore.runTransaction(fn)};
- const session=[];
+ const session=[],testCredentials=[];
  for(let i=0;i<2;i++){
   stage='create-'+i;
   const email='cuidora-'+randomUUID()+'@example.invalid',password=randomBytes(32).toString('base64url')+'X8!';
   const user=await auth.createUser({email,password,emailVerified:true,displayName:'Validação temporária CUIDORA'});
-  created.push(user.uid);
+  created.push(user.uid);testCredentials.push({email,password});
   stage='login-'+i;
   const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true}),signal:AbortSignal.timeout(12000)});
   const data=await r.json();
@@ -65,11 +91,16 @@ async function check(){
  assert.equal((await run(session[0],{action:'my_profile'})).clinicalEnabled,false);
  report('PROOF_REVIEW_RESTORE_OK');
  stage='mfa-status';
+ const required=process.env.CUIDORA_REAL_CLINICAL_ENABLED==='true'||process.env.CUIDORA_CLINICAL_REVIEWED==='true';
+ let factorConfigured=false;
  try{
   const cfg=await fetch('https://identitytoolkit.googleapis.com/admin/v2/projects/'+config.project_id+'/config',{headers:{Authorization:'Bearer '+(await credential.getAccessToken()).access_token},signal:AbortSignal.timeout(8000)});
-  const settings=cfg.ok?(await cfg.json()).mfa:null;
-  report(!cfg.ok?'MFA_CONFIG_UNAVAILABLE':settings?.providerConfigs?.some(p=>p.totpProviderConfig&&p.state==='ENABLED')?'TOTP_ENABLED':'TOTP_NOT_CONFIRMED');
+  const settings=cfg.ok?(await cfg.json()):null;
+  factorConfigured=settings?.subtype==='IDENTITY_PLATFORM'&&settings?.mfa?.providerConfigs?.some(p=>p.totpProviderConfig&&p.state==='ENABLED');
+  report(!cfg.ok?'MFA_CONFIG_UNAVAILABLE':factorConfigured?'TOTP_ENABLED':'TOTP_NOT_CONFIRMED');
  }catch{report('MFA_CONFIG_UNAVAILABLE')}
+ if(factorConfigured){stage='mfa-signin';await checkFactor(key,session[0],testCredentials[0].email,testCredentials[0].password,auth,created[0]);}
+ else if(required)throw Error('MFA configuration not verified');
 }
 try{await check()}catch(e){
  report('FAILED '+stage+' '+String(e.code||'unknown').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,55));process.exitCode=1;
@@ -85,3 +116,4 @@ try{await check()}catch(e){
  if(!removed)process.exitCode=1;
  if(app)await deleteApp(app);
 }
+

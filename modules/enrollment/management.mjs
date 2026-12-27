@@ -1,6 +1,7 @@
 import {configured,saveIdentity,seal,readSealed} from './vault.mjs';
 import {enqueue,ready} from './notify.mjs';
 import {profile} from './store.mjs';
+import {clinicalRuntime} from './clinical-runtime.mjs';
 const valid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const deny=()=>{throw Error('Forbidden')};
 const invalid=()=>{throw Error('Invalid action')};
@@ -19,7 +20,7 @@ export function management({auth,db,mail=false,ownerUid,now=()=>new Date()}){
  const user=await auth.getUser(c.uid);
  if(user.customClaims?.cuidora_role||user.customClaims?.cuidora_tenant_id||user.disabled||!user.emailVerified||user.email!==c.email)deny();
  const privateAllowed=configured();
- const clinicalReady=process.env.CUIDORA_REAL_CLINICAL_ENABLED==='true'&&process.env.CUIDORA_CLINICAL_REVIEWED==='true';
+ const clinicalReady=clinicalRuntime().enabled;
  const admin=valid(ownerUid)&&c.uid===ownerUid;
  const action=b.action;
  const application=uid=>db.doc('productionProfessionalApplications/'+uid);
@@ -35,7 +36,10 @@ export function management({auth,db,mail=false,ownerUid,now=()=>new Date()}){
  if(action==='my_profile'){
   const a=await mine.get();if(!a.exists||a.data().email!==user.email)deny();
   const p=a.data(),w=await workspace(c.uid).get();
-  return {...publicData(p),hasIdentity:p.hasIdentity===true,privateAllowed,clinicalEnabled:p.status==='approved'&&clinicalReady&&w.exists&&w.data().ownerUid===c.uid&&w.data().environment==='production'&&w.data().clinicalEnabled===true};
+  const accountReady=p.status==='approved'&&p.environment==='production'&&w.exists&&w.data().ownerUid===c.uid&&w.data().environment==='production'&&w.data().clinicalEnabled===true;
+  const factorReady=Boolean(c.firebase?.sign_in_second_factor);
+  const clinicalStatus=!clinicalReady?'platform_pending':!accountReady?'account_pending':!factorReady?'mfa_required':'enabled';
+  return {...publicData(p),hasIdentity:p.hasIdentity===true,privateAllowed,clinicalEnabled:clinicalStatus==='enabled',clinicalStatus};
  }
  if(action==='list'){
   if(!admin)deny();
@@ -161,3 +165,4 @@ export function management({auth,db,mail=false,ownerUid,now=()=>new Date()}){
  };
 }
 function refFile(db,uid,kind){return db.doc('productionProfessionalApplications/'+uid+'/privateImages/'+kind)}
+

@@ -9,7 +9,7 @@ export async function portalPanel({root,api,role,patients=[],openPatient}){
  if(role==='owner'){
   const date=input('date',today),start=input('time','09:00'),end=input('time','09:40'),type=select(Object.entries(types)),price=input('number','100');price.min='0';price.max='10000';price.step='0.01';
   const c=e('section',null,'draft');c.append(e('h3','Disponibilizar horários'),label('Data',date),label('Início',start),label('Término',end),label('Tipo',type),label('Valor fictício em R$',price),button('Publicar horário',async()=>{await api('portal_slot_add',{date:date.value,start:start.value,end:end.value,type:type.value,cents:Math.round(Number(price.value)*100)});message.textContent='Horário publicado.';await refresh();}));
-  const grants=e('div'),kind=select([['patient','Paciente / responsável'],['reception','Recepção']]),code=e('output');code.setAttribute('aria-live','polite');const link=e('a','Abrir portal do paciente e recepção');link.href='/portal-paciente.html';link.target='_blank';link.rel='noopener noreferrer';
+  const grants=e('div'),kind=select([['patient','Paciente / responsável'],['reception','Recepção']]),code=e('output');code.setAttribute('aria-live','polite');const link=e('a','Abrir portal do paciente e recepção');link.href='/portal-homologacao.html';link.target='_blank';link.rel='noopener noreferrer';
   c.append(e('h3','Acesso temporário por código'),label('Perfil',kind),label('Paciente fictício',patient),button('Gerar código válido por 7 dias',async()=>{const d=await api('portal_invite',{role:kind.value,patientId:patient.value});code.textContent=d.token;await listGrants();}),code,link,grants);
   async function listGrants(){const d=await api('portal_grants');grants.replaceChildren();for(const g of d.grants.filter(x=>x.active)){const row=e('div',null,'draft');row.append(e('p',g.role+' • '+(g.patientId||'recepção')+' • '+g.expiresAt.slice(0,10)),button('Revogar acesso',async()=>{await api('portal_revoke',{id:g.id});code.textContent='';await listGrants();}));grants.append(row);}}
   area.append(c);await listGrants();
@@ -27,3 +27,4 @@ export async function portalPanel({root,api,role,patients=[],openPatient}){
  }}
  await refresh();
 }
+

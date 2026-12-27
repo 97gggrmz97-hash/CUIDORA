@@ -121,7 +121,7 @@ export function account(root,p,api,refresh,factor){
  }
 }
 export function adminPanel(root,d,api,refresh,factor,next){
- root.append(factor(),el('p',d.mailReady?'Envio de avisos por e-mail configurado.':'E-mail aguardando configuração do remetente. Avisos disponíveis no painel.'));
+ root.append(factor(),el('p',d.clinicalReady?'Plataforma clínica habilitada. A liberação individual exige segundo fator e registro profissional conferido.':'A liberação clínica geral aguarda validação de segurança.'),el('p',d.mailReady?'Envio de avisos por e-mail configurado.':'E-mail aguardando configuração do remetente. Avisos disponíveis no painel.'));
  const search=field(root,'Filtrar esta página por nome, e-mail ou situação','','search');
  const list=el('div');root.append(list);
  search.oninput=()=>{for(const c of list.children)c.hidden=!c.textContent.toLowerCase().includes(search.value.toLowerCase())};
@@ -166,3 +166,4 @@ export function adminPanel(root,d,api,refresh,factor,next){
  root.append(btn('Atualizar lista',()=>next(null)));
 }
 export {btn};
+

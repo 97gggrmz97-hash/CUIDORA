@@ -1,3 +1,4 @@
+import {approvedCounts} from '../maps/approved-counts.mjs';
 import {configured,saveIdentity,seal,readSealed} from './vault.mjs';
 import {enqueue,ready} from './notify.mjs';
 import {profile} from './store.mjs';
@@ -40,6 +41,18 @@ export function management({auth,db,mail=false,ownerUid,now=()=>new Date()}){
   const factorReady=Boolean(c.firebase?.sign_in_second_factor);
   const clinicalStatus=!clinicalReady?'platform_pending':!accountReady?'account_pending':!factorReady?'mfa_required':'enabled';
   return {...publicData(p),hasIdentity:p.hasIdentity===true,privateAllowed,clinicalEnabled:clinicalStatus==='enabled',clinicalStatus};
+ }
+ if(action==='regional_counts'){
+  if(!admin||!clinicalReady||!c.firebase?.sign_in_second_factor)deny();
+  let q=db.collection('productionProfessionalApplications').where('status','==','approved'),cursor;
+  const rows=[];
+  do{
+   const page=await (cursor?q.startAfter(cursor):q).limit(500).get();
+   for(const d of page.docs)rows.push({uid:d.id,environment:d.data().environment,status:d.data().status,profession:d.data().profession,locations:d.data().locations});
+   if(rows.length>20000)throw Error('Invalid regional range');
+   cursor=page.docs.length===500?page.docs.at(-1):null;
+  }while(cursor);
+  return approvedCounts(rows);
  }
  if(action==='list'){
   if(!admin)deny();

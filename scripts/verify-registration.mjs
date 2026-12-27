@@ -34,7 +34,7 @@ async function checkFactor(key,idToken,email,password,auth,uid){
  const wait=(Math.floor(usedAt/30000)+1)*30000-Date.now()+1000;if(wait>0)await new Promise(r=>setTimeout(r,wait));
  const result=await request('v2','/mfaSignIn:finalize',{mfaPendingCredential:start.mfaPendingCredential,mfaEnrollmentId:f.mfaEnrollmentId,totpVerificationInfo:{verificationCode:totp(s.sharedSecretKey)}});
  const verified=await auth.verifyIdToken(result.idToken,true);assert.equal(verified.uid,uid);assert.equal(verified.firebase?.sign_in_second_factor,'totp');
- report('ACTUAL_TOTP_ENROLL_SIGNIN_VERIFIED');
+ report('ACTUAL_TOTP_ENROLL_SIGNIN_VERIFIED');return result.idToken;
 }
 
 // Live Firebase client probes on new isolated, non-clinical marker documents only.
@@ -135,7 +135,7 @@ async function check(){
   factorConfigured=settings?.subtype==='IDENTITY_PLATFORM'&&settings?.mfa?.providerConfigs?.some(p=>p.totpProviderConfig&&p.state==='ENABLED');
   report(!cfg.ok?'MFA_CONFIG_UNAVAILABLE':factorConfigured?'TOTP_ENABLED':'TOTP_NOT_CONFIRMED');
  }catch{report('MFA_CONFIG_UNAVAILABLE')}
- if(factorConfigured){stage='mfa-signin';await checkFactor(key,session[0],testCredentials[0].email,testCredentials[0].password,auth,created[0]);}
+ if(factorConfigured){stage='mfa-signin';const adminToken=await checkFactor(key,session[1],testCredentials[1].email,testCredentials[1].password,auth,created[1]);await assert.rejects(run(session[0],{action:'regional_counts'}),/Forbidden/);if(required){const result=await run(adminToken,{action:'regional_counts'});assert.equal(result.rows.length,0);report('REGIONAL_AGGREGATES_AUTHORIZED_SMALL_GROUPS_SUPPRESSED');}}
  else if(required)throw Error('MFA configuration not verified');
 }
 try{await check()}catch(e){

@@ -2,9 +2,9 @@ import {authenticate,enroll} from './modules/enrollment/factor.mjs';
 import {account,adminPanel,btn} from './modules/enrollment/account-ui.mjs?v=35';
 const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug';
 let second=false;
-import {renderDemo} from '/demo-panel.mjs?v=44';
+import {renderWorkspace} from '/workspace-real.mjs?v=1';
 import {authMessage} from '/modules/enrollment/auth-messages.mjs';
-const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin',homologation=document.body.dataset.mode==='homologation';let token=null;
+const $=id=>document.getElementById(id),admin=document.body.dataset.mode==='admin';let token=null;
 const message=x=>$('status').textContent=x;
 function el(tag,value){const e=document.createElement(tag);if(value!=null)e.textContent=value;return e;}
 async function api(action,params={}){const r=await fetch('/api/professional-enrollment',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action,...params}),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
@@ -41,9 +41,8 @@ async function render(after=null){
   container.append(btn('Sair',showLogin));account(container,d,api,()=>render(),factor);
  };
  if(d.status!=='approved'){standalone();return}
- if(homologation&&(d.clinicalEnabled||d.clinicalStatus==='mfa_required')){standalone();root.prepend(el('p','Conta com atendimento real. Use exclusivamente a área profissional oficial.'));return}
- if(!homologation&&!d.clinicalEnabled){standalone();root.prepend(el('p',d.clinicalStatus==='mfa_required'?'Ative a autenticação em duas etapas e entre novamente para acessar a clínica.':d.clinicalStatus==='account_pending'?'Seu cadastro está aprovado. Solicite à administração a liberação individual do atendimento.':'Atendimento clínico temporariamente bloqueado. Seu cadastro profissional está disponível; não insira dados de pacientes.'));return}
- try{await renderDemo(root,token,{...d,openAccount})}
+ if(!d.clinicalEnabled){standalone();root.prepend(el('p',d.clinicalStatus==='mfa_required'?'Ative a autenticação em duas etapas e entre novamente para acessar a clínica.':d.clinicalStatus==='account_pending'?'Seu cadastro está aprovado. Solicite à administração a liberação individual do atendimento.':'Atendimento clínico temporariamente bloqueado. Seu cadastro profissional está disponível; não insira dados de pacientes.'));return}
+ try{await renderWorkspace(root,token,{...d,openAccount})}
  catch(e){standalone();root.prepend(el('p','Área de atendimento indisponível. Seu cadastro continua acessível.'))}
 }
 function showWorkspace(){if(admin){$('login').hidden=true;$('logout').hidden=false;message('Acesso autorizado.');return;}$('auth-screen').hidden=true;$('workspace-screen').hidden=false;document.body.classList.add('workspace-active');document.title='CUIDORA — Área de trabalho';message('');window.scrollTo(0,0);}

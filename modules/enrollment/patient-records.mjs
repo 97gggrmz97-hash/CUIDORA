@@ -1,3 +1,4 @@
+import {clinicalReports,reportActions} from './clinical-reports.mjs';
 import {clinicFinance,clinicFinanceActions} from './finance-clinic.mjs';
 import {specialtySchemas,validateMeasurements} from './specialty-data.mjs';
 import {clinicalProtocols,protocolLibraryActions,protocolPatientActions} from './clinical-protocols.mjs';
@@ -177,6 +178,7 @@ const financeGuest=financePatientActions.has(b.action);
 
  if(owner!==uid)throw Error('Forbidden');
  if(protocolPatientActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalProtocols({db,uid,check,now,ref,permission,log},b);}
+ if(reportActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalReports({db,uid,check,now,ref,permission,log},b);}
  if(clinicalAIActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalAI({db,uid,check,now,ref,permission,log},b);}
  if(b.action==='consent_list'){return db.runTransaction(async tx=>{await permission(tx);const q=await tx.get(ref.collection('consents').orderBy('createdAt','desc').limit(100));log(tx,'consent_read',b.patientId);return {terms:q.docs.map(x=>({id:x.id,...unpack(x.ref.path,x.data())}))};});}
  if(b.action==='consent_create'){return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const a=await tx.get(app);const prof=a.data();let signer=p.name,person=p;const signerType=b.signerType;if(signerType==='guardian'){if(!id(b.guardianId))throw Error('Invalid signer');const g=await tx.get(ref.collection('guardians').doc(b.guardianId));if(!g.exists||unpack(g.ref.path,g.data()).legalRepresentative!==true||g.data().active===false)throw Error('Invalid signer');person=unpack(g.ref.path,g.data());signer=person.name;}else{const day=at().slice(0,10);const age=+day.slice(0,4)-+p.birthDate.slice(0,4)-(day.slice(5)<p.birthDate.slice(5)?1:0);if(age<18)throw Error('Invalid signer');}const data=consentFields({...b,cpf:person.cpf,address:person.address,phone:person.phone,place:p.city,date:at().slice(0,10)});const r=ref.collection('consents').doc();tx.create(r,{...pack(r.path,{...data,signer,patientName:p.name,birthDate:p.birthDate,professionalName:prof.name||prof.displayName||'',professionalCouncil:[prof.council,prof.registration,prof.region].filter(Boolean).join(' '),clauses}),templateVersion:consentVersion,status:'pending_signature',createdAt:at(),authorUid:uid});log(tx,'consent_created',b.patientId,{consentId:r.id});return {id:r.id};});}
@@ -267,4 +269,5 @@ const financeGuest=financePatientActions.has(b.action);
  throw Error('Invalid action');
  };
 }
+
 

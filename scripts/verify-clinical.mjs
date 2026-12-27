@@ -125,6 +125,18 @@ async function run(){
   assert.equal(d.records[2].fields.complaint,'Fictícia');
   assert.equal((await call('history',{patientId,after:d.records[0].id})).records.length,2);
   report('CLINICAL_CREATE_DRAFT_RELOAD_FINALIZE_HISTORY_OK');
+  stage='clinical-report';
+  const reportArgs={patientId,operationId:randomUUID(),title:'Relatório de validação',purpose:'Validação técnica',summary:'Cenário de teste sem dados clínicos verdadeiros',conclusion:'Registro de teste conferido',recommendations:'',sourceIds:[final.recordId],confirmed:true};
+  await assert.rejects(call('report_save',{...reportArgs,sourceIds:[randomUUID()]}),/Invalid report sources/);
+  const issued=await call('report_save',reportArgs);
+  assert.equal((await call('report_save',reportArgs)).id,issued.id);
+  await assert.rejects(call('report_save',{...reportArgs,summary:'Alterado'}),/Invalid request/);
+  const listing=await call('report_list',{patientId});const doc=listing.reports.find(r=>r.id===issued.id);
+  assert(doc);assert.equal(doc.sourceReferences[0].id,final.recordId);assert.equal(doc.summary,reportArgs.summary);
+  assert((await call('detail',{patientId})).records.some(r=>r.id===issued.id&&r.kind==='clinical_report'));
+  await assert.rejects(invoke('two',{action:'report_list',patientId,ownerUid:'one'}),/Forbidden/);
+  report('REAL_FIRESTORE_REPORT_FINALIZED_REFERENCED_PRIVATE_OK');
+
   stage='isolation';
   for(const uid of ['two','desk','peer'])await assert.rejects(invoke(uid,{action:'detail',patientId,ownerUid:'one'}),/Forbidden/);
   const grant={patientId,reference:'Teste fictício',confirmed:true,days:1};

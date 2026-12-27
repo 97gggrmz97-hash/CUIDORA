@@ -10,6 +10,11 @@ if(env.VERCEL_ENV==='production'){
  const result=spawnSync(process.execPath,['scripts/registration-readiness.mjs'],{stdio:'inherit',timeout:60000});
  if(requested&&(!runtime.enabled||result.status!==0))throw Error('Clinical release blocked by preflight');
  report(runtime.enabled?'CLINICAL_RELEASE_GATES_VERIFIED':'CLINICAL_LOCKED_PUBLICATION');
+ const scan=spawnSync('npm',['audit','--omit=dev','--json'],{encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024});
+ let counts;try{counts=JSON.parse(scan.stdout).metadata.vulnerabilities}catch{}
+ report(counts?'DEPENDENCY_AUDIT_HIGH_'+counts.high+'_CRITICAL_'+counts.critical+'_MODERATE_'+counts.moderate:'DEPENDENCY_AUDIT_UNAVAILABLE');
+ if(requested&&(!counts||counts.high||counts.critical))throw Error('Clinical release blocked by dependency audit');
+
  const key=env.ANTHROPIC_API_KEY||env.CLAUDE_API_KEY,model=env.ANTHROPIC_MODEL||env.CLAUDE_MODEL;
  const aiRequested=env.CUIDORA_AI_REAL_ENABLED==='true'||env.CUIDORA_AI_PRIVACY_REVIEWED==='true';
  let aiPassed=false;

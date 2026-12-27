@@ -1,8 +1,10 @@
+import {noticeEvent} from './clinical-notices.mjs';
 // Patient and professional operations share the clinical agenda, never the demonstration namespace.
 import {createHash} from 'node:crypto';
 import {validateSlot,validDate,addDays,minutes,transitions} from './agenda.mjs';
 import {authorizeRealBooking} from './portal-booking-real.mjs';
 import {sameWorkspace,unpack} from './clinical-storage.mjs';
+import {bookingLedger,ledgerRef} from './finance-real.mjs';
 
 export const patientBookingActions=new Set(['real_booking_access','real_booking_slots','real_booking_list','real_booking_book','real_booking_change']);
 export const ownerBookingActions=new Set(['real_portal_slots','real_portal_list','real_portal_publish','real_portal_close','real_portal_book','real_portal_change']);
@@ -23,7 +25,7 @@ const validCents=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000;
 function range(b){
  if(!validDate(b.from)||!validDate(b.to)||b.to<b.from||Date.parse(b.to)-Date.parse(b.from)>42*86400000)throw Error('Invalid date range');
 }
-export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b){
+export async function realScheduling({db,auth,claims,check,delegated,now=()=>new Date()},b){
  const isPatient=patientBookingActions.has(b.action);
  if(!isPatient&&!ownerBookingActions.has(b.action))deny();
  // Authenticated identities and clinic scope are derived on every transaction, never from the payload.
@@ -31,6 +33,8 @@ export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b
   let ctx,profile;
   if(isPatient){
    ctx=await authorizeRealBooking({db,tx,claims,requestId:b.requestId,now,auth});
+  }else if(delegated){
+   ctx=await delegated(tx);profile=ctx.profile;if(ctx.role!=='reception'||['real_portal_publish','real_portal_close'].includes(b.action))deny();
   }else{
    if(typeof check!=='function')deny();
    const [a,w]=await check(tx);profile=a.data();
@@ -41,7 +45,7 @@ export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b
   const same=x=>x?.synthetic===false&&x.ownerUid===ownerUid&&Object.hasOwn(x,'clinicId')&&x.clinicId===clinicId;
   const currentSlot=x=>same(x)&&x.epoch===epoch;
   const ownBooking=x=>same(x)&&x.portalBooking===true&&(owner||x.patientId===ctx.patientId);
-  const audit=(action,extra={})=>tx.create(col('audit').doc(),{actorUid:accountUid,actorRole:ctx.role,ownerUid,clinicId,action,at:now().toISOString(),...extra});
+  const audit=(action,extra={})=>{tx.create(col('audit').doc(),{actorUid:accountUid,actorRole:ctx.role,ownerUid,clinicId,action,at:now().toISOString(),...extra});noticeEvent(tx,db,{ownerUid,clinicId,epoch,patientId:extra.patientId,action,at:now().toISOString()});};
   const patient=async(id,active)=>{
    if(!validId(id))deny();
    const r=col('patients').doc(id),s=await tx.get(r);
@@ -73,7 +77,7 @@ export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b
    return {ref,fingerprint};
   }
   const finish=(op,result)=>{tx.create(op.ref,{fingerprint:op.fingerprint,result,at:at(),clinicId,ownerUid,epoch});return result};
-  if(b.action==='real_booking_access')return {authorized:true,patientName:ctx.patientName,professionalName:ctx.professionalName};
+  if(b.action==='real_booking_access')return {authorized:true,patientName:ctx.patientName,professionalName:ctx.professionalName,financialAuthorized:ctx.financialAuthorized};
   if(b.action.endsWith('_slots')){
    const rows=(await dateQuery('realBookingSlots')).filter(d=>currentSlot(d.data())&&d.data().status==='open'&&future(d.data(),now));
    const days=new Map();
@@ -132,7 +136,8 @@ export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b
    tx.create(appointment,{...slot,cents:s.cents,patientId:p,ownerUid,clinicId,synthetic:false,portalBooking:true,slotId:b.slotId,status:'scheduled',version:0,createdAt:at(),updatedAt:at()});
    tx.set(dr,{slots:[...xs,{id,start:s.start,end:s.end}]});
    tx.update(r,{status:'booked',appointmentId:id,updatedAt:at()});
-   tx.create(finance(p,id),{ownerUid,clinicId,synthetic:false,appointmentId:id,date:s.date,cents:s.cents,status:'pending',createdAt:at()});
+   const ledger=bookingLedger({ownerUid,clinicId,patientId:p,appointmentId:id,cents:s.cents,date:s.date,at:at()});
+   tx.create(finance(p,id),ledger);tx.create(ledgerRef(db,ownerUid,ledger.id),ledger);
    audit('real_portal_booking_created',{patientId:p,appointmentId:id,slotId:b.slotId});
    return finish(op,{ok:true,id,version:0});
   }
@@ -151,7 +156,10 @@ export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b
   const oldSlot=slotRef(a.slotId),fr=finance(a.patientId,b.id);
   const [os,fs]=await Promise.all([tx.get(oldSlot),tx.get(fr)]),old=os.data(),fee=fs.data();
   if(!os.exists||!same(old)||old.status!=='booked'||old.appointmentId!==b.id||!fs.exists||!same(fee)||fee.appointmentId!==b.id||fee.date!==a.date||fee.cents!==a.cents)throw Error('Invalid booking integrity');
-  if((move||cancel)&&fee.status!=='pending')throw Error('Invalid finance state');
+  if((move||cancel)&&(fee.status!=='pending'||fee.checkout&&fee.checkout.status!=='closed'))throw Error('Invalid finance state');
+  const ledger=ledgerRef(db,ownerUid,'portal_'+b.id),ls=await tx.get(ledger);
+  if(ls.exists&&(!same(ls.data())||ls.data().patientId!==a.patientId||ls.data().cents!==fee.cents||ls.data().status!==fee.status||(ls.data().version??0)!==(fee.version??0)))throw Error('Invalid finance state');
+  const ledgerData=ls.exists?ls.data():{...bookingLedger({ownerUid,clinicId,patientId:a.patientId,appointmentId:b.id,cents:fee.cents,date:fee.date,at:fee.createdAt||at()}),...fee};
   let patch={status:b.status,version:a.version+1,updatedAt:at()};
   if(move||cancel){
    const od=day(a.date),oldRows=index(await tx.get(od));
@@ -167,9 +175,9 @@ export async function realScheduling({db,auth,claims,check,now=()=>new Date()},b
     patch={...patch,...slot,cents:s.cents,slotId:b.slotId,status:'scheduled'};
     if(a.date!==s.date)tx.set(od,{slots:remaining});
     tx.set(nd,{slots:[...rows,{id:b.id,start:s.start,end:s.end}]});
-    tx.update(nr,{status:'booked',appointmentId:b.id,updatedAt:at()});tx.update(fr,{date:s.date,cents:s.cents,updatedAt:at()});
+    tx.update(nr,{status:'booked',appointmentId:b.id,updatedAt:at()});const fpatch={date:s.date,dueDate:s.date,cents:s.cents,version:(fee.version??0)+1,updatedAt:at()};tx.update(fr,fpatch);tx.set(ledger,{...ledgerData,...fpatch});
    }else{
-    tx.set(od,{slots:remaining});tx.update(fr,{status:'cancelled',cancelledAt:at()});
+    tx.set(od,{slots:remaining});const fpatch={status:'cancelled',version:(fee.version??0)+1,cancelledAt:at()};tx.update(fr,fpatch);tx.set(ledger,{...ledgerData,...fpatch});
    }
    tx.update(oldSlot,{status:currentSlot(old)&&future(a,now)?'open':'closed',appointmentId:null,updatedAt:at()});
   }

@@ -4,7 +4,7 @@ const types={therapy:'Terapia',assessment:'Avaliação',exam:'Exame',consult:'Co
 const money=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const dateLabel=d=>d.split('-').reverse().join('/');
-export async function realBookingPanel({root,api,owner=false,patients=[],openPatient,loadPatients}){
+export async function realBookingPanel({root,api,owner=false,reception=false,patients=[],openPatient,loadPatients}){
  const e=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
  const section=e('section',null,'work-card'),feedback=e('p',null,'work-status'),results=e('div'),controls=e('div',null,'agenda-toolbar');
  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
@@ -29,7 +29,7 @@ export async function realBookingPanel({root,api,owner=false,patients=[],openPat
  }
  const from=input('date',today()),to=input('date',addDays(today(),30));
  section.append(e('h2',owner?'Agendamentos online':'Meus atendimentos'),feedback);
- if(owner){
+ if(owner&&!reception){
   const date=input('date',today()),start=input('time','09:00'),end=input('time','09:40'),type=select(Object.entries(types)),price=input('number','0');price.min='0';price.max='10000';price.step='0.01';
   const publish=e('section',null,'draft');publish.append(e('h3','Disponibilizar horário'),label('Data',date),label('Início',start),label('Término',end),label('Atendimento',type),label('Valor em R$',price),
    button('Publicar horário',async()=>{
@@ -70,7 +70,7 @@ export async function realBookingPanel({root,api,owner=false,patients=[],openPat
     feedback.textContent='Agendamento registrado.';await refresh();
    },''));
    else row.append(e('p','Indisponível: há um atendimento nesta faixa.'));
-   if(owner)row.append(button('Retirar horário',async()=>{await send('close',{id:s.id});await refresh()}));
+   if(owner&&!reception)row.append(button('Retirar horário',async()=>{await send('close',{id:s.id});await refresh()}));
    results.append(row);
   }
   results.append(e('h3','Atendimentos agendados'));

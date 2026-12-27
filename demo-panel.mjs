@@ -1,5 +1,7 @@
 import {portalPanel} from '/portal-booking-panel.mjs?v=1';
 import {agendaPanel} from '/agenda-panel.mjs?v=2';
+import {receptionGrants} from '/reception-panel.mjs';
+import {realFinancePanel} from '/real-finance-panel.mjs';
 import {realBookingPanel} from '/real-booking-panel.mjs?v=1';
 import {formAutosave} from '/form-autosave.mjs';
 import {fieldSpec} from '/modules/enrollment/anamnesis-fields.mjs?v=23';
@@ -17,7 +19,7 @@ export async function renderDemo(root,token,profile={}){
  const toggle=el('button','☰ Menu','secondary work-toggle');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));};
  shell.append(toggle,nav,main);root.append(shell);const anamnesisDrafts=new Map();let formDrafts={},activeAutosave=null;let current='',patientOpen=false,view='Início',tab='Visão geral',data,history,extras,busy=false;
  const labels={therapy:'Plano terapêutico geral',next_session:'Planejamento das próximas sessões',home:'Plano domiciliar',progress:'Análise da evolução clínica'};
- const real=profile.clinicalEnabled===true;const menus=real?['Início','Agenda','Pacientes','Portal do paciente']:['Início','Agenda','Pacientes','Cadastro de pacientes','Portal e recepção','Financeiro','Indicadores','Configurações'];
+ const real=profile.clinicalEnabled===true;const menus=real?['Início','Agenda','Pacientes','Portal do paciente','Recepção','Financeiro']:['Início','Agenda','Pacientes','Cadastro de pacientes','Portal e recepção','Financeiro','Indicadores','Configurações'];
  const navPaths={"Início":"M3 10l9-7 9 7v10H3z M9 20v-7h6v7","Agenda":"M4 6h16v15H4z M4 10h16 M8 3v6 M16 3v6","Pacientes":"M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M14 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 8 M20 21v-2a4 4 0 0 0-3-4","Financeiro":"M3 5h18v14H3z M3 9h18 M16 15h2","Indicadores":"M3 3v18h18 M7 16v-5 M12 16V7 M17 16v-9","Configurações":"M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4"};
  Object.assign(navPaths,{'Voltar':'M19 12H5 M12 19l-7-7 7-7','Suporte':'M3 12a9 9 0 0 1 18 0v5a3 3 0 0 1-3 3h-4 M3 12v4h4v-5H3 M21 12v4h-4v-5h4','Sair':'M10 4H4v16h6 M9 12h12 M16 7l5 5-5 5'});
  function navIcon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','nav-icon');svg.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',navPaths[name]||'M4 4h16v16H4z');svg.append(p);return svg;}
@@ -86,6 +88,8 @@ footer.append(support);
  }
   if(real&&view==='Início'){const c=card('Área de trabalho');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'),button('Agendamentos online',()=>go('Portal do paciente'),'secondary'));main.append(c);return;}
   if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar paciente fictício',()=>go('Cadastro de pacientes')),button('Abrir pacientes de demonstração',()=>go('Pacientes')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
+  if(real&&view==='Recepção'){await receptionGrants({root:main,api});return;}
+  if(real&&view==='Financeiro'){let next=(await api('list')).next,patients=[...data.patients];await realFinancePanel({root:main,api,owner:true,patients,loadPatients:async()=>{if(next){const p=await api('list',{after:next});patients.push(...p.patients);next=p.next;}return patients;}});return;}
   if(real&&view==='Portal do paciente'){
    let next=(await api('list')).next,patients=[...data.patients];
    await realBookingPanel({root:main,api,owner:true,patients,openPatient:async id=>{current=id;await go('Pacientes','Dados')},loadPatients:async()=>{if(next){const p=await api('list',{after:next});patients.push(...p.patients);next=p.next;}return patients;}});

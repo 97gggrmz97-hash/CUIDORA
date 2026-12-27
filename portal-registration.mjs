@@ -1,6 +1,9 @@
+import {documentsPanel} from './clinical-documents-panel.mjs';
+import {realFinancePanel} from './real-finance-panel.mjs';
 import {realBookingPanel} from './real-booking-panel.mjs?v=1';
 import {registrationForm} from './registry-ui.mjs?v=42';
-import {authenticate} from './modules/enrollment/factor.mjs';
+import {receptionPanel} from './reception-panel.mjs';
+import {authenticate,enroll} from './modules/enrollment/factor.mjs';
 import {authMessage} from './modules/enrollment/auth-messages.mjs';
 const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug';
 const $=id=>document.getElementById(id);
@@ -16,7 +19,7 @@ async function auth(action,values){
 }
 const msg=text=>$('reg-message').textContent=text;
 function exit(){
- session++;token=null;$('reg-booking').replaceChildren();$('reg-password').value='';$('reg-code').value='';$('reg-body').replaceChildren();$('reg-list').replaceChildren();
+ session++;token=null;$('reg-reception').replaceChildren();$('reg-booking').replaceChildren();$('reg-password').value='';$('reg-code').value='';$('reg-body').replaceChildren();$('reg-list').replaceChildren();
  $('reg-auth').hidden=false;$('reg-session').hidden=true;msg('');
 }
 async function requests(){
@@ -35,7 +38,10 @@ async function requests(){
      if(seq!==session||!b.isConnected)return;
      const panel=$('reg-booking');panel.replaceChildren();
      const heading=document.createElement('h2');heading.textContent=access.patientName+' • '+access.professionalName;panel.append(heading);
-     await realBookingPanel({root:panel,api:(action,body)=>{if(seq!==session)throw Error('Sessão encerrada.');return call(action,{...body,requestId:item.id})}});
+     const linkedApi=(action,body)=>{if(seq!==session)throw Error('Sessão encerrada.');return call(action,{...body,requestId:item.id})};
+     await realBookingPanel({root:panel,api:linkedApi});
+     await documentsPanel({root:panel,api:linkedApi});
+     if(access.financialAuthorized)await realFinancePanel({root:panel,api:linkedApi});
     }catch(err){if(seq===session)msg(err.message)}finally{b.disabled=false}
    };row.append(b);
   }
@@ -72,6 +78,8 @@ $('reg-recover').onclick=async()=>{
  try{await auth('sendOobCode',{requestType:'PASSWORD_RESET',email:$('reg-email').value.trim()})}catch{}
  msg('Se a conta for elegível, confira as instruções de recuperação no e-mail.');
 };
+$('reg-mfa').onclick=async()=>{try{await enroll(key,token);exit();msg('Segundo fator ativado. Entre novamente com o código do autenticador.')}catch(err){msg(err.message)}};
+$('reg-desk').onclick=async()=>{try{await receptionPanel({root:$('reg-reception'),api:call});}catch(err){msg(err.message)}};
 $('reg-out').onclick=exit;$('reg-start').onclick=start;
 $('reg-update').onclick=()=>requests().catch(e=>msg(e.message));
 window.addEventListener('pagehide',exit);

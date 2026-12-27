@@ -1,12 +1,16 @@
+import {noticeSettings,noticeEvent,noticeGuestActions,noticeOwnerActions} from './clinical-notices.mjs';
 
 import { authorizeRealBooking } from './portal-booking-real.mjs';
 import {realScheduling,patientBookingActions,ownerBookingActions} from './real-scheduling.mjs';
+import {realFinance,financePatientActions,financeOwnerActions} from './finance-real.mjs';
+import {clinicalDocuments,documentGuestActions,documentOwnerActions} from './clinical-documents.mjs';
+import {receptionService,receptionActions,receptionOwnerActions} from './reception-real.mjs';
 import {patientFields,guardianFields,intake,minor,reserve,saveNew,admissions,patientPortal} from './registry.mjs';
 export {patientFields,guardianFields} from './registry.mjs';
 import {allQuestions} from './record-questions.mjs';
 import {pack,unpack,draftId,sessionInfo,sameWorkspace} from './clinical-storage.mjs';
 import {agendaAction,agendaActions} from './agenda.mjs';
-import {createHash} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {consentFields,consentVersion,clauses} from './consent.mjs';
 import {validateModalities,assessmentFields,examFields,therapyReady} from './modalities.mjs';
 // Separate clinical namespace. Fail closed until infrastructure and workspace are approved.
@@ -42,10 +46,17 @@ export function patientService({auth,db:source,enabled=false,sandbox=false,now=(
  if(!b||typeof b.action!=='string'||b.action.length>80)throw Error('Invalid action');
  let c;try{c=await auth.verifyIdToken(token,true)}catch{throw Error('Unauthorized')}
  const realBooking=patientBookingActions.has(b.action);
-const portal=realBooking||['submit_intake','my_requests'].includes(b.action);
+const financeGuest=financePatientActions.has(b.action);
+ const documentGuest=documentGuestActions.has(b.action);
+ const noticeGuest=noticeGuestActions.has(b.action);
+ const portal=realBooking||financeGuest||documentGuest||noticeGuest||['submit_intake','my_requests'].includes(b.action);
  if(sandbox&&(portal||b.action.startsWith('intake_')||b.action==='share'||b.action==='revoke'||b.ownerUid&&b.ownerUid!==c.uid))throw Error('Forbidden');
  if(!id(c.uid)||c.email_verified!==true||!sandbox&&!portal&&!c.firebase?.sign_in_second_factor)throw Error('Forbidden');
  const u=await auth.getUser(c.uid);if(u.disabled||!u.emailVerified||u.email!==c.email||u.customClaims?.cuidora_tenant_id||u.customClaims?.cuidora_role)throw Error('Forbidden');
+ if(receptionActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return receptionService({db,auth,claims:c,now},b);}
+ if(noticeGuest){if(!enabled||sandbox)throw Error("Forbidden");return noticeSettings({db,auth,claims:c,now},b);}
+ if(documentGuest){if(!enabled||sandbox)throw Error('Forbidden');return clinicalDocuments({db,auth,claims:c,now},b);}
+ if(financeGuest){if(!enabled||sandbox)throw Error('Forbidden');return realFinance({db,auth,claims:c,now},b);}
  if(realBooking){
   if(!enabled||sandbox)throw Error('Forbidden');
   return realScheduling({db,auth,claims:c,now},b);
@@ -54,27 +65,38 @@ const portal=realBooking||['submit_intake','my_requests'].includes(b.action);
  const uid=c.uid,app=db.doc('productionProfessionalApplications/'+uid),space=db.doc('productionProfessionalWorkspaces/'+uid);
  const get=(r,tx)=>tx?tx.get(r):r.get();
  async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!compatible(a,w,uid,sandbox)||a.data().email!==u.email||(w.data().sessionAfter&&(!c.auth_time||c.auth_time<=w.data().sessionAfter)))throw Error('Forbidden');return [a,w];}
- await check();
+ const [profile,workspace]=await check();
+ if(noticeOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error("Forbidden");return noticeSettings({db,auth,claims:c,check,now},b);}
+ if(receptionOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return receptionService({db,auth,claims:c,check,now},b);}
+ if(documentOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalDocuments({db,auth,claims:c,check,now},b);}
+ if(financeOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realFinance({db,auth,claims:c,check,now},b);}
  if(ownerBookingActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realScheduling({db,auth,claims:c,check,now},b);}
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
  const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
  if(b.action.startsWith('intake_'))return admissions({db,uid,check,log,collection,now},b);
+ if(b.action==='recovery_key'){
+  if(sandbox)throw Error('Forbidden');const [a,w]=await check();
+  const secret=Buffer.from(process.env.CUIDORA_CLINICAL_KEY_V1||'','hex');if(secret.length!==32)throw Error('Invalid key');
+  const scope=JSON.stringify([uid,a.data().clinic?.id||null,w.data().grantEpoch||0]);
+  return {scope:createHash('sha256').update(scope).digest('hex'),key:createHmac('sha256',secret).update('cuidora-device-recovery:v1:'+scope).digest('base64')};
+ }
  const draftRef=db.doc('clinicalWorkspaces/'+uid+'/registrationDrafts/current');
  if(['registration_save','registration_get','registration_clear'].includes(b.action)){
   return db.runTransaction(async tx=>{
    const [a]=await check(tx),doc=await tx.get(draftRef),r=doc.data(),version=r?.version||0;
    const clinic=a.data().clinic?.id||null;
    if(b.action==='registration_get')return {version,draft:r?.clinic===clinic&&r.protectedV1?unpack(draftRef.path,r).draft:null};
+   if(b.action==='registration_save'&&id(b.requestId)&&r?.saveRequestId===b.requestId&&r.clinic===clinic)return {version};
    if(b.version!==version)throw Error('Invalid version');
    const data={version:version+1,clinic,at:at()};
    if(b.action==='registration_save'){
     if(!b.draft||typeof b.draft!=='object'||JSON.stringify(b.draft).length>45000)throw Error('Invalid draft');
-    Object.assign(data,pack(draftRef.path,{draft:b.draft}));
+    Object.assign(data,pack(draftRef.path,{draft:b.draft}),{saveRequestId:id(b.requestId)?b.requestId:null});
    }
    tx.set(draftRef,data);log(tx,b.action,null);return {version:data.version};
   });
  }
- if(agendaActions.has(b.action))return agendaAction({db,collection:name=>db.collection('clinicalWorkspaces/'+uid+'/'+name),check,at,synthetic:false,audit:(tx,action,extra)=>log(tx,action,extra.patientId,extra),requirePatient:async(tx,patientId,active)=>{if(!id(patientId))throw Error('Invalid patient');const p=await tx.get(collection.doc(patientId));if(!p.exists||!sameWorkspace(p.data(),(await tx.get(app)).data(),uid)||active&&p.data().status!=='active')throw Error('Forbidden');}},b);
+ if(agendaActions.has(b.action))return agendaAction({db,collection:name=>db.collection('clinicalWorkspaces/'+uid+'/'+name),check,at,synthetic:false,audit:(tx,action,extra)=>{log(tx,action,extra.patientId,extra);if(!sandbox)noticeEvent(tx,db,{ownerUid:uid,clinicId:profile.data().clinic?.id||null,epoch:workspace.data().grantEpoch||0,patientId:extra.patientId,action,at:at()});},requirePatient:async(tx,patientId,active)=>{if(!id(patientId))throw Error('Invalid patient');const p=await tx.get(collection.doc(patientId));if(!p.exists||!sameWorkspace(p.data(),(await tx.get(app)).data(),uid)||active&&p.data().status!=='active')throw Error('Forbidden');}},b);
  if(b.action==='list'){const [mine,local]=await check();let q=collection.orderBy('createdAt','desc');
  if(b.after){if(!id(b.after))throw Error('Invalid cursor');const cursor=await collection.doc(b.after).get();if(!cursor.exists||cursor.data().ownerUid!==uid)throw Error('Invalid cursor');q=q.startAfter(cursor)}
  const own=await q.limit(101).get();const inbox=await db.collection('clinicalWorkspaces/'+uid+'/incomingShares').limit(200).get();const shared=[];for(const entry of inbox.docs){const x=entry.data();if(x.active!==true||!id(x.ownerUid)||!id(x.patientId))continue;const p=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId).get(),g=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId+'/shares/'+uid).get();const w=await db.doc('productionProfessionalWorkspaces/'+x.ownerUid).get(),a=await db.doc('productionProfessionalApplications/'+x.ownerUid).get();if(p.exists&&currentGrant(g,uid,mine,local,a,w,x.ownerUid,at())&&sameWorkspace(p.data(),a.data(),x.ownerUid))shared.push({id:p.id,ownerUid:x.ownerUid,name:unpack(p.ref.path,p.data()).name,status:p.data().status,shared:true});}const page=own.docs.slice(0,100);return {patients:page.filter(x=>sameWorkspace(x.data(),mine.data(),uid)).map(x=>{const p=unpack(x.ref.path,x.data());return {id:x.id,ownerUid:uid,name:p.name,preferredName:p.preferredName||'',birthDate:p.birthDate,phone:p.phone||p.whatsapp||'',status:p.status}}),shared:b.after?[]:shared,next:own.docs.length>100?page.at(-1).id:null};}
@@ -119,10 +141,10 @@ const portal=realBooking||['submit_intake','my_requests'].includes(b.action);
  }
 
  if(owner!==uid)throw Error('Forbidden');
- if(b.action==='consent_list'){return db.runTransaction(async tx=>{await permission(tx);const q=await tx.get(ref.collection('consents').orderBy('createdAt','desc').limit(100));log(tx,'consent_read',b.patientId);return {terms:q.docs.map(x=>({id:x.id,...x.data()}))};});}
- if(b.action==='consent_create'){return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const a=await tx.get(app);const prof=a.data();let signer=p.name,person=p;const signerType=b.signerType;if(signerType==='guardian'){if(!id(b.guardianId))throw Error('Invalid signer');const g=await tx.get(ref.collection('guardians').doc(b.guardianId));if(!g.exists||unpack(g.ref.path,g.data()).legalRepresentative!==true||g.data().active===false)throw Error('Invalid signer');person=unpack(g.ref.path,g.data());signer=person.name;}else{const day=at().slice(0,10);const age=+day.slice(0,4)-+p.birthDate.slice(0,4)-(day.slice(5)<p.birthDate.slice(5)?1:0);if(age<18)throw Error('Invalid signer');}const data=consentFields({...b,cpf:person.cpf,address:person.address,phone:person.phone,place:p.city,date:at().slice(0,10)});const r=ref.collection('consents').doc();tx.create(r,{...data,signer,patientName:p.name,birthDate:p.birthDate,professionalName:prof.name||prof.displayName||'',professionalCouncil:[prof.council,prof.registration,prof.region].filter(Boolean).join(' '),templateVersion:consentVersion,clauses,status:'pending_signature',createdAt:at(),authorUid:uid});log(tx,'consent_created',b.patientId,{consentId:r.id});return {id:r.id};});}
- if(b.action==='consent_attach'){if(!id(b.consentId)||typeof b.pdf!=='string'||b.pdf.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.pdf))throw Error('Invalid PDF');const bytes=Buffer.from(b.pdf,'base64');if(bytes.length>2000000||bytes.subarray(0,5).toString()!=='%PDF-'||!bytes.subarray(-2048).toString().includes('%%EOF'))throw Error('Invalid PDF');const hash=createHash('sha256').update(bytes).digest('hex');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||x.data().status!=='pending_signature'||x.data().attachment)throw Error('Invalid status');const chunks=[];for(let i=0;i<bytes.length;i+=300000){const part=r.collection('signedPdf').doc(String(chunks.length));tx.create(part,{bytes:bytes.subarray(i,i+300000)});chunks.push(part.id);}tx.update(r,{attachment:{hash,size:bytes.length,chunks,uploadedAt:at(),uploadedBy:uid}});log(tx,'consent_pdf_attached',b.patientId,{consentId:r.id,hash});return {ok:true};});}
- if(b.action==='consent_download'){if(!id(b.consentId))throw Error('Invalid consent');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||!x.data().attachment)throw Error('Invalid consent');const a=x.data().attachment;const parts=await Promise.all(a.chunks.map(k=>tx.get(r.collection('signedPdf').doc(k))));const bytes=Buffer.concat(parts.map(p=>Buffer.from(p.data().bytes)));if(bytes.length!==a.size||createHash('sha256').update(bytes).digest('hex')!==a.hash)throw Error('Invalid PDF');log(tx,'consent_pdf_downloaded',b.patientId,{consentId:r.id});return {pdf:bytes.toString('base64')};});}
+ if(b.action==='consent_list'){return db.runTransaction(async tx=>{await permission(tx);const q=await tx.get(ref.collection('consents').orderBy('createdAt','desc').limit(100));log(tx,'consent_read',b.patientId);return {terms:q.docs.map(x=>({id:x.id,...unpack(x.ref.path,x.data())}))};});}
+ if(b.action==='consent_create'){return db.runTransaction(async tx=>{const p=await permission(tx);if(p.status!=='active')throw Error('Invalid status');const a=await tx.get(app);const prof=a.data();let signer=p.name,person=p;const signerType=b.signerType;if(signerType==='guardian'){if(!id(b.guardianId))throw Error('Invalid signer');const g=await tx.get(ref.collection('guardians').doc(b.guardianId));if(!g.exists||unpack(g.ref.path,g.data()).legalRepresentative!==true||g.data().active===false)throw Error('Invalid signer');person=unpack(g.ref.path,g.data());signer=person.name;}else{const day=at().slice(0,10);const age=+day.slice(0,4)-+p.birthDate.slice(0,4)-(day.slice(5)<p.birthDate.slice(5)?1:0);if(age<18)throw Error('Invalid signer');}const data=consentFields({...b,cpf:person.cpf,address:person.address,phone:person.phone,place:p.city,date:at().slice(0,10)});const r=ref.collection('consents').doc();tx.create(r,{...pack(r.path,{...data,signer,patientName:p.name,birthDate:p.birthDate,professionalName:prof.name||prof.displayName||'',professionalCouncil:[prof.council,prof.registration,prof.region].filter(Boolean).join(' '),clauses}),templateVersion:consentVersion,status:'pending_signature',createdAt:at(),authorUid:uid});log(tx,'consent_created',b.patientId,{consentId:r.id});return {id:r.id};});}
+ if(b.action==='consent_attach'){if(!id(b.consentId)||typeof b.pdf!=='string'||b.pdf.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.pdf))throw Error('Invalid PDF');const bytes=Buffer.from(b.pdf,'base64');if(bytes.length>2000000||bytes.subarray(0,5).toString()!=='%PDF-'||!bytes.subarray(-2048).toString().includes('%%EOF'))throw Error('Invalid PDF');const hash=createHash('sha256').update(bytes).digest('hex');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||x.data().status!=='pending_signature'||x.data().attachment)throw Error('Invalid status');const chunks=[];for(let i=0;i<bytes.length;i+=300000){const part=r.collection('signedPdf').doc(String(chunks.length));tx.create(part,pack(part.path,{base64:bytes.subarray(i,i+300000).toString('base64')}));chunks.push(part.id);}tx.update(r,{attachment:{hash,size:bytes.length,chunks,uploadedAt:at(),uploadedBy:uid}});log(tx,'consent_pdf_attached',b.patientId,{consentId:r.id,hash});return {ok:true};});}
+ if(b.action==='consent_download'){if(!id(b.consentId))throw Error('Invalid consent');return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||!x.data().attachment)throw Error('Invalid consent');const a=x.data().attachment;const parts=await Promise.all(a.chunks.map(k=>tx.get(r.collection('signedPdf').doc(k))));const bytes=Buffer.concat(parts.map(p=>p.data().protectedV1?Buffer.from(unpack(p.ref.path,p.data()).base64,'base64'):Buffer.from(p.data().bytes)));if(bytes.length!==a.size||createHash('sha256').update(bytes).digest('hex')!==a.hash)throw Error('Invalid PDF');log(tx,'consent_pdf_downloaded',b.patientId,{consentId:r.id});return {pdf:bytes.toString('base64')};});}
  if(b.action==='consent_status'){if(!id(b.consentId)||!['signed','revoked'].includes(b.status)||b.confirmed!==true)throw Error('Invalid consent');const reference=str(b.reference,250,true);return db.runTransaction(async tx=>{await permission(tx);const r=ref.collection('consents').doc(b.consentId),x=await tx.get(r);if(!x.exists||b.status==='signed'&&(x.data().status!=='pending_signature'||!x.data().attachment)||b.status==='revoked'&&x.data().status!=='signed')throw Error('Invalid status');tx.update(r,{status:b.status,[b.status+'At']:at(),[b.status+'Reference']:reference,[b.status+'By']:uid});log(tx,'consent_'+b.status,b.patientId,{consentId:r.id});return {ok:true};});}
  if(b.action==='therapy_readiness'){return db.runTransaction(async tx=>{const p=await permission(tx);const docs=[];
  for(const kind of ['anamnesis','assessment']){

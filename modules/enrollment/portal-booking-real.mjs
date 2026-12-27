@@ -117,6 +117,7 @@ export async function authorizeRealBooking({
     !minor(person.birthDate, now()) &&
     person.email === mail;
 
+  let financialAuthorized=allowed,contactPhone=allowed?(person.whatsapp||person.phone||null):null;
   if (!allowed) {
     const guardians = await tx.get(
       patientRef.collection('guardians').limit(30)
@@ -132,10 +133,9 @@ export async function authorizeRealBooking({
 
       const g = unpack(doc.ref.path, data);
 
-      return (
-        g.legalRepresentative === true &&
-        g.email === mail
-      );
+      const match=g.legalRepresentative === true && g.email === mail;
+      if(match){contactPhone=g.whatsapp||g.phone||null;if(g.financial===true)financialAuthorized=true;}
+      return match;
     });
   }
 
@@ -149,6 +149,7 @@ export async function authorizeRealBooking({
     epoch,
     patientName: person.preferredName || person.name || 'Paciente',
     professionalName: a.displayName || a.name || 'Profissional',
+    financialAuthorized,contactPhone,
     role: 'patient'
   };
 }

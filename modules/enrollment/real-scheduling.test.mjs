@@ -19,10 +19,10 @@ function setup(){
  }};
  let date=new Date('2026-12-24T12:00:00Z');
  const users=new Map();
- for(const u of ['one','two','family','other','stranger','desk','expired']){
-  users.set(u,{uid:u,email:u+'@example.test',emailVerified:true});
+ for(const u of ['one','two','family','other','stranger','desk','desknew','expired']){
+  users.set(u,{uid:u,email:u+'@example.test',emailVerified:true,...(u==='desknew'?{multiFactor:{enrolledFactors:[{factorId:'totp'}]}}:{})});
  }
- const auth={getUser:async uid=>users.get(uid),verifyIdToken:async uid=>({uid,email:uid+'@example.test',email_verified:uid!=='expired',firebase:['one','two','desk'].includes(uid)?{sign_in_second_factor:'totp'}:{}})};
+ const auth={getUser:async uid=>users.get(uid),getUserByEmail:async mail=>[...users.values()].find(u=>u.email===mail),verifyIdToken:async uid=>({uid,email:uid+'@example.test',email_verified:uid!=='expired',firebase:['one','two','desk','desknew'].includes(uid)?{sign_in_second_factor:'totp'}:{}})};
  for(const [u,clinic,role] of [['one','A','professional'],['two','B','professional'],['desk','A','reception']]){
   m.set('productionProfessionalApplications/'+u,{uid:u,status:'approved',environment:'production',clinic:{id:clinic,role},email:u+'@example.test'});
   m.set('productionProfessionalWorkspaces/'+u,{ownerUid:u,environment:'production',clinicalEnabled:true,grantEpoch:1});
@@ -38,7 +38,7 @@ function setup(){
  const owner=(action,params={},uid='one')=>invoke(uid,{action:'real_portal_'+action,...params});
  const guest=(action,params={},uid='family',requestId='req1')=>invoke(uid,{action:'real_booking_'+action,requestId,...params});
  const gate=(params,flags)=>patientService({db,auth,now:()=>date,...flags})('family',params);
- return {m,db,owner,guest,invoke,gate,users,now:()=>date,setDate:d=>date=new Date(d)};
+ return {m,db,auth,owner,guest,invoke,gate,users,now:()=>date,setDate:d=>date=new Date(d)};
 }
 const slot={date:'2026-12-26',start:'09:00',end:'09:40',type:'assessment',cents:12500};
 const range={from:'2026-12-24',to:'2027-01-15'};
@@ -133,4 +133,47 @@ test('real actions are never permitted in demo or locked mode',async()=>{
   await assert.rejects(gate({action,requestId:'req1'},{}),/Clinical locked/);
   await assert.rejects(gate({action,requestId:'req1'},{sandbox:true}),/Forbidden/);
  }
+});
+
+test('independent MFA reception grant, limited access and revocation',async()=>{
+ const {invoke,m,owner}=setup();const grant=await invoke('one',{action:'reception_grant',email:'desknew@example.test',days:30,confirmed:true});assert(grant.ok);
+ const desk=(action,body={})=>invoke('desknew',{action:'reception_'+action,professionalUid:'one',...body});
+ assert.equal((await desk('access')).grants.length,1);
+ assert.deepEqual((await desk('patients')).patients.map(p=>p.id),['p1','p2']);
+ await assert.rejects(desk('patients',{professionalUid:'two'}),/Forbidden/);
+ await assert.rejects(invoke('desknew',{action:'detail',ownerUid:'one',patientId:'p1'}),/Forbidden/);
+ await assert.rejects(invoke('desknew',{action:'finance_list_real',...range}),/Forbidden/);
+ const s=await owner('publish',slot);
+ const booked=await desk('portal_book',{slotId:s.id,patientId:'p1',...op()});assert(booked.id);
+ assert([...m.values()].some(x=>x.actorRole==='reception'&&x.action==='real_portal_booking_created'));
+ await invoke('one',{action:'reception_revoke',uid:'desknew'});
+ await assert.rejects(desk('patients'),/Forbidden/);
+});
+test('finance mirrors amounts and receipts, restricts to linked patient, separates clinics and blocks replays',async()=>{
+ const {invoke,owner,guest,m}=setup();const s=await owner('publish',slot),b=await guest('book',{slotId:s.id,...op()});
+ const f='portal_'+b.id;
+ const list=await invoke('one',{action:'finance_list_real',...range});assert.equal(list.totals.receivable,12500);
+ assert.equal((await invoke('other',{action:'portal_finance_list',requestId:'req2',...range})).items.length,0);
+ await assert.rejects(invoke('other',{action:'portal_finance_receipt',requestId:'req2',id:f}),/Forbidden/);
+ await invoke('one',{action:'finance_settle_real',id:f,version:0,method:'pix',reference:'confirmed bank entry',confirmed:true});
+ assert.equal(m.get(base+'patients/p1/finance/'+f).status,'paid');
+ assert.equal((await invoke('family',{action:'portal_finance_receipt',requestId:'req1',id:f})).receipt.cents,12500);
+ assert.equal((await invoke('two',{action:'finance_list_real',...range})).items.length,0);
+ const expense={action:'finance_add_real',kind:'expense',cents:2400,date:slot.date,dueDate:slot.date,category:'Material',...op()};
+ const first=await invoke('one',expense);assert.deepEqual(await invoke('one',expense),first);
+ await assert.rejects(invoke('one',{...expense,cents:123}),/Invalid request/);
+ assert.equal((await invoke('one',{action:'finance_list_real',...range})).totals.payable,2400);
+});
+test('portal documents explicitly scoped to authorized link and revoked, notice opt-in and encrypted recovery scoped',async()=>{
+ const {invoke,m,owner,guest}=setup();const r=await invoke('one',{action:'document_publish',patientId:'p1',requestId:'req1',title:'Orientação fictícia',body:'Exercício de teste',category:'activity',confirmed:true});
+ assert(!JSON.stringify(m.get(base+'patients/p1/portalDocuments/'+r.id)).includes('Exercício de teste'));
+ assert.equal((await invoke('family',{action:'portal_documents',requestId:'req1'})).documents.length,1);
+ assert.equal((await invoke('other',{action:'portal_documents',requestId:'req2'})).documents.length,0);
+ await assert.rejects(invoke('one',{action:'document_publish',patientId:'p1',requestId:'req2',title:'A',body:'B',category:'activity',confirmed:true}),/Forbidden/);
+ await invoke('one',{action:'document_revoke',patientId:'p1',id:r.id});
+ assert.equal((await invoke('family',{action:'portal_documents',requestId:'req1'})).documents.length,0);
+ await invoke('family',{action:'portal_notice_update',requestId:'req1',email:true,whatsapp:false});assert.equal((await invoke('family',{action:'portal_notice_settings',requestId:'req1'})).email,true);
+ await assert.rejects(invoke('family',{action:'portal_notice_update',requestId:'req1',email:true,whatsapp:true}),/Invalid contact/);
+ const s=await owner('publish',slot);await guest('book',{slotId:s.id,...op()});assert([...m.keys()].some(k=>k.startsWith('clinicalNoticeOutbox/')));
+ const k=await invoke('one',{action:'recovery_key'}),k2=await invoke('two',{action:'recovery_key'});assert.notEqual(k.key,k2.key);await assert.rejects(invoke('family',{action:'recovery_key'}),/Forbidden/);
 });

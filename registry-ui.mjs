@@ -18,7 +18,7 @@ function group(parent,title,items,values){
  return section;
 }
 const values=root=>Object.fromEntries([...root.querySelectorAll('input[name]')].map(i=>[i.name,i.type==='checkbox'?i.checked:i.value]));
-export function registrationForm(root,{initial={},submit,create=true,portal=false,onDraft,modeControls,readModes}){
+export function registrationForm(root,{initial={},submit,create=true,portal=false,onDraft,modeControls,readModes,recovery,recovered=false,getVersion=()=>0}){
  const f=el('form',null,'reg-form'),message=el('p','','reg-status');message.setAttribute('role','status');f.autocomplete='off';
  f.append(el('p','Os campos com * são obrigatórios. Informe apenas dados necessários ao atendimento.'));
  const basic=el('div');f.append(basic);
@@ -52,23 +52,24 @@ export function registrationForm(root,{initial={},submit,create=true,portal=fals
  if(portal){confirmation.type='checkbox';confirmation.required=true;const l=el('label','Confirmo que sou o paciente adulto ou seu representante legal e solicito o cadastro.');l.prepend(confirmation);f.append(l)}
  const data=()=>({...values(basic),...(create?{guardians:[...people.children].map(values)}:{}),...(portal?{confirmed:confirmation.checked}:readModes(f))});
  const send=el('button',portal?'Enviar para conferência':create?'Salvar paciente e abrir prontuário':'Salvar alterações');send.type='submit';
- let dirty=0,saved=0,timer,chain=Promise.resolve(),closed=false;
+ let dirty=recovered?1:0,saved=0,timer,chain=Promise.resolve(),closed=false;
  function change(){
   if(!onDraft||closed)return;
-  dirty++;message.textContent='Alterações pendentes.';clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),650);
+  dirty++;recovery?.write(getVersion(),data()).catch(()=>{});message.textContent='Alterações pendentes.';clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),650);
  }
  function flush(){
   clearTimeout(timer);
   chain=chain.catch(()=>{}).then(async()=>{
    if(!onDraft||closed||dirty===saved)return;
-   const n=dirty;message.textContent='Salvando…';await onDraft(data());saved=n;message.textContent='Rascunho salvo.';
+   const n=dirty;message.textContent='Salvando…';await onDraft(data());saved=n;if(dirty===saved)await recovery?.clear().catch(()=>{});else await recovery?.write(getVersion(),data()).catch(()=>{});message.textContent='Rascunho salvo.';
   });
   return chain.catch(e=>{message.textContent='Rascunho não salvo. '+e.message;throw e});
  }
  function warn(ev){if(!closed&&dirty!==saved){ev.preventDefault();ev.returnValue=''}}
- function close(){closed=true;clearTimeout(timer);window.removeEventListener('beforeunload',warn)}
+ const online=()=>flush().catch(()=>{});
+ function close(){closed=true;clearTimeout(timer);window.removeEventListener('beforeunload',warn);window.removeEventListener('online',online)}
  if(onDraft){
-  window.addEventListener('beforeunload',warn);f.oninput=change;f.onchange=change;
+  window.addEventListener('beforeunload',warn);window.addEventListener('online',online);recovery?.control(f,()=>recovery.write(getVersion(),data()).catch(()=>{}));f.oninput=change;f.onchange=change;
   if(initial.name||initial.birthDate)message.textContent='Rascunho recuperado.';
   f.append(btn('Salvar rascunho',async()=>{change();await flush()}));
  }

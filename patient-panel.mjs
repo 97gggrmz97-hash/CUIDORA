@@ -1,3 +1,5 @@
+import {draftRecovery} from './draft-recovery.mjs';
+import {documentsPanel} from './clinical-documents-panel.mjs';
 import {registrationForm,guardianEditor,intakePanel} from '/registry-ui.mjs?v=42';
 import {questions,allQuestions} from '/modules/enrollment/record-questions.mjs';
 import {anamnesisType} from '/modules/enrollment/home-plan.mjs';
@@ -51,21 +53,23 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
   box.append(e('summary',snapshot.draft?'Continuar cadastro salvo':'Cadastrar paciente'));
   box.open=!!snapshot.draft||!d.patients.length;
   let version=snapshot.version;
+  const recovery=sandbox?null:await draftRecovery(call,'registration').catch(()=>null);
+  const recovered=await recovery?.read(version).catch(()=>null);let pendingRegistration=null;
   const requestId=crypto.randomUUID();
-  draft=registrationForm(box,{initial:snapshot.draft||{},modeControls,readModes,
-   onDraft:async changes=>{version=(await call('registration_save',{draft:changes,version})).version},
+  draft=registrationForm(box,{initial:recovered||snapshot.draft||{},modeControls,readModes,recovery,recovered:!!recovered,getVersion:()=>version,
+   onDraft:async changes=>{if(pendingRegistration){version=(await call('registration_save',pendingRegistration)).version;pendingRegistration=null;}pendingRegistration={draft:changes,version,requestId:crypto.randomUUID()};version=(await call('registration_save',pendingRegistration)).version;pendingRegistration=null;},
    submit:async payload=>{
     if(busy)throw Error('Aguarde a operação atual.');
     busy=true;
     try{
      const out=await savePatient('create',{...payload,draftVersion:version,requestId});
-     closeDraft();selected={id:out.id};box.remove();
+     await recovery?.clear().catch(()=>{});closeDraft();selected={id:out.id};box.remove();
      status.textContent='Paciente salvo.';await detail('Dados');status.textContent='Paciente cadastrado. Prontuário aberto.';
     }finally{busy=false}
    }});
   box.append(button('Descartar rascunho',async()=>{
    if(!confirm('Descartar os dados deste novo cadastro?'))return;
-   await flush();await call('registration_clear',{version});closeDraft();await list();
+   await flush();await call('registration_clear',{version});await recovery?.clear().catch(()=>{});closeDraft();await list();
   },true));c.append(box);root.append(c);
   if(!sandbox)intakePanel(c,call,id=>open({id}));
   show(d);p.append(filter,feed,more);root.append(p);
@@ -76,8 +80,9 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
    return call(action,{...body,distinct:true});
   }
  }
- async function detail(tab){await flush();const d=await call('detail',base());closeDraft();root.replaceChildren(status);const heading=card(d.patient.name);if(!d.readOnly)heading.append(e('small','Código do paciente • '+selected.id));heading.append(e('p',labels[d.patient.status]+(d.readOnly?' • Somente consulta':'')),button('Lista de pacientes',list,true));const tabs=e('div',undefined,'work-tabs');for(const t of ['Dados','Responsáveis','Anamnese','Avaliações','Exames e testes','Plano terapêutico','Evoluções','Histórico','Documentos e termos','Compartilhamento']){if(sandbox&&['Documentos e termos','Compartilhamento'].includes(t))continue;if(d.readOnly&&['Responsáveis','Documentos e termos','Compartilhamento'].includes(t))continue;tabs.append(button(t,()=>detail(t),true));}heading.append(tabs);root.append(heading);const c=card(tab);root.append(c);
+ async function detail(tab){await flush();const d=await call('detail',base());closeDraft();root.replaceChildren(status);const heading=card(d.patient.name);if(!d.readOnly)heading.append(e('small','Código do paciente • '+selected.id));heading.append(e('p',labels[d.patient.status]+(d.readOnly?' • Somente consulta':'')),button('Lista de pacientes',list,true));if(!d.readOnly&&!sandbox)heading.append(button('Exportar prontuário (JSON)',async()=>{if(!confirm('O arquivo contém dados clínicos sigilosos. Salve somente em local autorizado.'))return;const records=[...d.records];let next=d.next;while(next){const page=await call('history',{...base(),after:next});records.push(...page.records);next=page.next;}const terms=(await call('consent_list',base())).terms;const url=URL.createObjectURL(new Blob([JSON.stringify({exportedAt:new Date().toISOString(),patient:d.patient,guardians:d.guardians,records,terms},null,2)],{type:'application/json'}));const a=e('a');a.href=url;a.download='prontuario-'+selected.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);},true));const tabs=e('div',undefined,'work-tabs');for(const t of ['Dados','Responsáveis','Anamnese','Avaliações','Exames e testes','Plano terapêutico','Evoluções','Histórico','Documentos e termos','Compartilhamento','Portal do paciente']){if(sandbox&&['Documentos e termos','Compartilhamento','Portal do paciente'].includes(t))continue;if(d.readOnly&&['Responsáveis','Documentos e termos','Compartilhamento','Portal do paciente'].includes(t))continue;tabs.append(button(t,()=>detail(t),true));}heading.append(tabs);root.append(heading);const c=card(tab);root.append(c);
  if(tab==='Dados'){if(d.readOnly){c.append(e('p','Nascimento: '+d.patient.birthDate));return;}registrationForm(c,{initial:d.patient,create:false,modeControls,readModes,submit:async changes=>{await savePatient('update',{...base(),...changes,version:d.patient.version});await detail(tab);status.textContent='Alterações salvas.'}});const select=e('select');for(const k of ['active','suspended','closed']){const o=e('option',labels[k]);o.value=k;select.append(o);}select.value=d.patient.status;c.append(select,button('Alterar situação',async()=>{await call('status',{...base(),version:d.patient.version,status:select.value});await detail(tab);}));return;}
+ if(tab==='Portal do paciente'){await documentsPanel({root:c,owner:true,api:(action,body)=>call(action,{...base(),...body})});return;}
  if(tab==='Responsáveis'){guardianEditor(c,d.guardians,d.patient.status==='active',async(action,values)=>{await call(action,{...base(),...values});await detail(tab);status.textContent='Responsáveis atualizados.'});return;}
  if(tab==='Compartilhamento'){c.append(e('p','Consulta clínica temporária. Registre a autorização antes de compartilhar.'));for(const g of d.shares){const row=e('article',undefined,'draft');row.append(e('p','Profissional: '+g.recipientUid+' • '+(g.active?'Concedido até '+g.expiresAt:'Revogado')));if(g.active)row.append(button('Revogar',async()=>{await call('revoke',{...base(),recipientUid:g.recipientUid});await detail(tab);},true));c.append(row);}if(d.patient.status==='active')form(c,[['E-mail do profissional','email','email',true],['Referência da autorização','reference','text',true],['Prazo em dias (1–90)','days','number',true],['Confirme autorização: digite SIM','confirm','text',true]],async b=>{await call('share',{...base(),email:b.email,reference:b.reference,days:Number(b.days),confirmed:b.confirm==='SIM'});await detail(tab);});return;}
  if(tab==='Documentos e termos'){c.append(e('p','Consentimento clínico individual. Não autoriza automaticamente compartilhamento, gravações ou processamento externo por IA.'));const terms=await call('consent_list',base());for(const t of terms.terms){const x=e('article',undefined,'draft');x.append(e('h4',consentTitle),e('p',t.date+' • '+({pending_signature:'Aguardando assinatura',signed:'Assinatura registrada',revoked:'Revogado'}[t.status])));x.append(button('Imprimir / salvar PDF',()=>{const doc=e('section',undefined,'print-home');doc.append(e('h1',consentTitle));for(const [k,l] of [['patientName','Paciente'],['birthDate','Nascimento'],['signer','Paciente ou responsável legal'],['cpf','CPF'],['address','Endereço'],['phone','Telefone'],['professionalName','Profissional'],['professionalCouncil','CRFa'],['procedures','Procedimentos propostos']])doc.append(e('p',l+': '+t[k]));for(const paragraph of t.clauses)doc.append(e('p',paragraph));doc.append(e('p',t.place+', '+t.date),e('p','___________________________________'),e('p','Assinatura do paciente ou responsável legal'),e('p','___________________________________'),e('p','Assinatura da profissional responsável'));if(t.status==='revoked')doc.append(e('p','REVOGADO — '+t.revokedAt));document.body.append(doc);try{window.print();}finally{doc.remove();}},true));if(t.status==='pending_signature'&&!t.attachment){const file=e('input');file.type='file';file.accept='application/pdf,.pdf';x.append(file,button('Anexar PDF assinado',async()=>{const a=file.files?.[0];if(!a||a.size>2000000)throw Error('Selecione um PDF de até 2 MB.');const bytes=new Uint8Array(await a.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));await call('consent_attach',{...base(),consentId:t.id,pdf:btoa(binary)});await detail(tab);}));}if(t.attachment){x.append(button('Baixar PDF assinado',async()=>{const r=await call('consent_download',{...base(),consentId:t.id});const bytes=Uint8Array.from(atob(r.pdf),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=e('a');a.href=url;a.download='termo-assinado.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);},true));}if(t.status!=='revoked'&&t.attachment){form(x,[['Referência do documento assinado ou da revogação','reference','text',true]],async b=>{await call('consent_status',{...base(),consentId:t.id,status:t.status==='signed'?'revoked':'signed',reference:b.reference,confirmed:true});await detail(tab);},{},f=>f.append(e('p',t.status==='signed'?'Salvar registro de revogação.':'Salvar somente após conferir o termo efetivamente assinado. Não constitui assinatura eletrônica.')));}c.append(x);}if(d.patient.status==='active'){const f=card('Novo termo de consentimento');for(const paragraph of clauses)f.append(e('p',paragraph));const choose=e('select');for(const [v,l] of [['patient','Próprio paciente adulto'],...d.guardians.filter(g=>g.legalRepresentative&&g.active!==false).map(g=>[g.id,g.name+' — responsável legal'])]){const o=e('option',l);o.value=v;choose.append(o);}f.append(choose,e('p','Nome, CPF, endereço, telefone, cidade e data são recuperados do cadastro. Se faltar informação, complete Dados ou Responsáveis antes de gerar.'));form(f,[['Procedimentos propostos, riscos e alternativas específicos','procedures','textarea',true]],async b=>{await call('consent_create',{...base(),...b,signerType:choose.value==='patient'?'patient':'guardian',guardianId:choose.value});await detail(tab);});c.append(f);}return;}
@@ -134,7 +139,9 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
    closeDraft();
    chooser.value=modality;if(specialty)special.value=specialty;
    current=context;editor.replaceChildren();
-   const initial=result.draft||prior||{},fields=initial.fields||{};
+   const recovery=sandbox?null:await draftRecovery(call,context).catch(()=>null);
+   const recovered=await recovery?.read(result.version).catch(()=>null);
+   const initial=recovered||result.draft||prior||{},fields=initial.fields||{};
    const specialized=kind==='exam'?examFields[specialty]:kind==='assessment'?assessmentFields[specialty]:[];
    const rows=kind==='exam'?[['Observações','observations'],...specialized,['Conclusão profissional','conclusion'],['Retorno ou encaminhamento','referral'],['Complementos','custom']]:kind==='assessment'?[...clinical.assessment.slice(0,1),...specialized,...clinical.assessment.slice(1)]:clinical[kind];
    if(prior)editor.append(e('p','Complemento • O original será preservado.'),button('Voltar ao novo registro',()=>activate(),true));
@@ -162,7 +169,7 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
    }
    const confirm=field(f,'Revisei e confirmo a finalização','confirmed','checkbox','yes',true);
    const send=e('button','Finalizar '+labels[kind].toLowerCase());send.type='submit';
-   let version=result.version,dirty=0,saved=0,timer,chain=Promise.resolve(),closed=false;
+   let version=result.version,dirty=recovered?1:0,saved=0,timer,chain=Promise.resolve(),closed=false,pending=null;
    const snapshot=()=>{
     const {date,start,end,confirmed,...fields}=Object.fromEntries(new FormData(f));
     return {...context,fields,session:{date,start,end},requestId:crypto.randomUUID()};
@@ -172,16 +179,19 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
     chain=chain.catch(()=>{}).then(async()=>{
      if(closed||saved===dirty)return;
      const seq=dirty;note.textContent='Salvando…';
-     const out=await call('draft_save',{...snapshot(),version});
-     version=out.version;saved=seq;
+     if(!pending)pending={seq,payload:{...snapshot(),version}};
+     const out=await call('draft_save',pending.payload);
+     version=out.version;saved=pending.seq;pending=null;
+     if(dirty===saved)await recovery?.clear().catch(()=>{});else {await recovery?.write(version,snapshot()).catch(()=>{});timer=setTimeout(()=>save().catch(()=>{}),600);}
      note.textContent=dirty===saved?'Rascunho salvo no prontuário.':'Alterações pendentes.';
     });
     return chain.catch(err=>{note.textContent='Rascunho não salvo. '+err.message;throw err});
    };
    const unload=ev=>{if(!closed&&dirty!==saved){ev.preventDefault();ev.returnValue=''}};
-   window.addEventListener('beforeunload',unload);
-   draft={flush:save,close(){closed=true;clearTimeout(timer);window.removeEventListener('beforeunload',unload)}};
-   f.oninput=ev=>{if(ev.target===confirm)return;dirty++;note.textContent='Alterações pendentes.';clearTimeout(timer);timer=setTimeout(()=>save().catch(()=>{}),600)};
+   const online=()=>save().catch(()=>{});window.addEventListener('online',online);window.addEventListener('beforeunload',unload);
+   recovery?.control(f,()=>recovery.write(version,snapshot()).catch(()=>{}));
+   draft={flush:save,close(){closed=true;clearTimeout(timer);window.removeEventListener('beforeunload',unload);window.removeEventListener('online',online)}};
+   f.oninput=ev=>{if(ev.target===confirm)return;dirty++;recovery?.write(version,snapshot()).catch(()=>{});note.textContent='Alterações pendentes.';clearTimeout(timer);timer=setTimeout(()=>save().catch(()=>{}),600)};
    f.onchange=ev=>{if(ev.target.tagName==='SELECT')f.oninput(ev)};
    f.addEventListener('invalid',ev=>{const g=ev.target.closest('details');if(g)g.open=true},true);
    note.textContent=result.draft?'Rascunho recuperado.':'Salvamento automático ativo.';
@@ -190,9 +200,9 @@ export async function renderPatientPanel(root,token,initialPatient=null,attach=(
     ev.preventDefault();if(busy||closed||!confirm.checked)return;
     busy=true;f.inert=true;chooser.disabled=special.disabled=true;
     try{
-     await save();
+     await save();if(dirty!==saved)await save();if(dirty!==saved)throw Error('Aguarde a sincronização do rascunho.');
      const out=await call('record_add',{...snapshot(),version,confirmed:true});
-     closeDraft();editor.replaceChildren(e('p','Registro finalizado. '+out.recordId));
+     await recovery?.clear().catch(()=>{});closeDraft();editor.replaceChildren(e('p','Registro finalizado. '+out.recordId));
      await detail(kind==='anamnesis'&&['therapy','assessment'].includes(modality)?'Avaliações':'Histórico');
      status.textContent='Registro finalizado e salvo no prontuário.';
     }catch(err){note.textContent=err.message;status.textContent=err.message}

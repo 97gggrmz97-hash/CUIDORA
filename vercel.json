@@ -93,5 +93,7 @@
     "api/patient-records.js": {
       "maxDuration": 60
     }
-  }
+  },
+  "outputDirectory": "public",
+  "buildCommand": "node scripts/operational-preflight.mjs && npm run build"
 }

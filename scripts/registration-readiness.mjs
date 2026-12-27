@@ -17,7 +17,7 @@ async function main(){
    const matches=files.length===1&&files[0]===expected;
    report(matches?'CLIENT_RULES_MATCH_VERSIONED_POLICY':'CLIENT_RULES_REVIEW_REQUIRED');
    if(!matches)process.exitCode=1;
-  }catch{report('CLIENT_RULES_UNAVAILABLE');process.exitCode=1}
+  }catch(e){const code=String(e?.code||'').split('/').at(-1);report('CLIENT_RULES_UNAVAILABLE'+(/^[a-z0-9_-]{1,40}$/.test(code)?'_'+code.toUpperCase():''));process.exitCode=1}
   const url='https://identitytoolkit.googleapis.com/admin/v2/projects/'+sa.project_id+'/config';
   const headers={Authorization:'Bearer '+(await credential.getAccessToken()).access_token,'Content-Type':'application/json'};
   const read=async()=>{

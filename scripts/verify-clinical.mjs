@@ -46,6 +46,9 @@ async function run(){
   await assert.rejects(call('guardian_archive',{patientId:id,guardianId:first.id,version:0}),/Invalid minor/);
   await call('guardian_update',{...guardian,patientId:id,guardianId:first.id,version:0,financial:true});
   assert.equal((await call('detail',{patientId:id})).guardians[0].financial,true);
+  const summary=await call('detail',{patientId:id,summaryOnly:true});
+  assert.equal(summary.records.length,0);assert.equal(summary.guardians.length,1);
+  const trail=await call('audit_page');assert(trail.events.some(x=>x.action==='patient_created'));assert(trail.events.every(x=>!('patientId' in x)));
   report('REGISTRATION_GUARDIANS_DRAFT_DUPLICATE_OK');
   stage='portal';
   const {code}=await call('intake_invite',{email:guardian.email});

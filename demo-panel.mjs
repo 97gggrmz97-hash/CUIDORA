@@ -1,3 +1,4 @@
+import {clinicalRequest} from './clinical-request.mjs';
 import {portalPanel} from '/portal-booking-panel.mjs?v=1';
 import {agendaPanel} from '/agenda-panel.mjs?v=2';
 import {receptionGrants} from '/reception-panel.mjs';
@@ -12,20 +13,20 @@ import {sessionTablePanel} from '/session-table-panel.mjs';
 import {homePanel} from '/home-panel.mjs?v=2';
 import {abfwPanel} from '/abfw-panel.mjs?v=2';
 import {modalities,exams,areas,therapyReady} from '/modules/enrollment/modalities.mjs';
-import {renderPatientPanel} from '/patient-panel.mjs?v=43';
+import {renderPatientPanel} from '/patient-panel.mjs?v=44';
 export async function renderDemo(root,token,profile={}){
  const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
  const shell=el('section',null,'work-shell'),nav=el('nav',null,'work-nav'),main=el('div',null,'work-main'),status=el('p',null,'work-status');status.setAttribute('role','status');
  const toggle=el('button','☰ Menu','secondary work-toggle');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));};
  shell.append(toggle,nav,main);root.append(shell);const anamnesisDrafts=new Map();let formDrafts={},activeAutosave=null;let current='',patientOpen=false,view='Início',tab='Visão geral',data,history,extras,busy=false;
  const labels={therapy:'Plano terapêutico geral',next_session:'Planejamento das próximas sessões',home:'Plano domiciliar',progress:'Análise da evolução clínica'};
- const real=profile.clinicalEnabled===true;const menus=real?['Início','Agenda','Pacientes','Portal do paciente','Recepção','Financeiro']:['Início','Agenda','Pacientes','Cadastro de pacientes','Portal e recepção','Financeiro','Indicadores','Configurações'];
+ const real=profile.clinicalEnabled===true;const menus=real?['Início','Agenda','Pacientes','Portal do paciente','Recepção','Financeiro','Auditoria']:['Início','Agenda','Pacientes','Cadastro de pacientes','Portal e recepção','Financeiro','Indicadores','Configurações'];
  const navPaths={"Início":"M3 10l9-7 9 7v10H3z M9 20v-7h6v7","Agenda":"M4 6h16v15H4z M4 10h16 M8 3v6 M16 3v6","Pacientes":"M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M14 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 8 M20 21v-2a4 4 0 0 0-3-4","Financeiro":"M3 5h18v14H3z M3 9h18 M16 15h2","Indicadores":"M3 3v18h18 M7 16v-5 M12 16V7 M17 16v-9","Configurações":"M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4"};
  Object.assign(navPaths,{'Voltar':'M19 12H5 M12 19l-7-7 7-7','Suporte':'M3 12a9 9 0 0 1 18 0v5a3 3 0 0 1-3 3h-4 M3 12v4h4v-5H3 M21 12v4h-4v-5h4','Sair':'M10 4H4v16h6 M9 12h12 M16 7l5 5-5 5'});
  function navIcon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','nav-icon');svg.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',navPaths[name]||'M4 4h16v16H4z');svg.append(p);return svg;}
  const tabs=['Dados do paciente','Visão geral','Anamnese','Avaliações','Exames e testes','Plano terapêutico','Planejamento mensal','Sessões e evoluções','Plano domiciliar','Análise da evolução','Arquivos','Financeiro individual'];
  const select=options=>{const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}return s;};
- async function api(action,params={}){const r=await fetch(real?'/api/patient-records':'/api/professional-demo',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action,...params}),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
+ const api=(action,params={})=>clinicalRequest(real?'/api/patient-records':'/api/professional-demo',token,{action,...params});
  const button=(text,fn,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{status.textContent='Processando…';await fn();status.textContent='Concluído.';}catch(e){status.textContent=e.message;}finally{busy=false;b.disabled=false;}};return b;};
  const card=(title)=>{const c=el('section',null,'work-card');c.append(el('h3',title));return c;};
  const go=async(v,t)=>{if(activeAutosave){await activeAutosave.flush();activeAutosave.close();activeAutosave=null;}if(v==='Pacientes')patientOpen=Boolean(t&&current);view=v;if(t)tab=t;nav.classList.remove('open');toggle.setAttribute('aria-expanded','false');await refresh();};
@@ -70,7 +71,7 @@ export async function renderDemo(root,token,profile={}){
  for(const x of extras.finance){const row=el('article',null,'draft');row.append(el('p',x.date+' • '+brl(x.cents)+' • '+(x.status==='paid'?'Recebido':x.status==='cancelled'?'Cancelado':'A receber')));if(x.status==='pending')row.append(button('Marcar recebido',async()=>{await api('finance_paid',{patientId:id,id:x.id});await refresh();}));c.append(row);}return c;
  }
  async function refresh(){if(activeAutosave){await activeAutosave.flush();activeAutosave.close();activeAutosave=null;}
-  if(real){const d=await api('list');data={patients:d.patients.map(p=>({...p,displayName:p.name})),agenda:[]};}else data=await api('dashboard');if(!data.patients.some(p=>p.id===current)&&!(real&&patientOpen))current=data.patients[0]?.id||'';
+  if(real){const d=await api('list');data={patients:d.patients.map(p=>({...p,displayName:p.name})),agenda:[],next:d.next};}else data=await api('dashboard');if(!data.patients.some(p=>p.id===current)&&!(real&&patientOpen))current=data.patients[0]?.id||'';
   if(current&&!real&&view!=='Agenda'&&view!=='Cadastro de pacientes'){const id=current;const [forms,records,additional]=await Promise.all([api('form_drafts',{patientId:id}),api('history',{patientId:id}),api('extras',{patientId:id})]);formDrafts=forms.forms;history=records;extras=additional;}else{formDrafts={};history={records:[],drafts:[]};extras={cycles:[],documents:[],finance:[]};}
   const brand=el('div',null,'workspace-brand');brand.append(el('strong','CUIDORA'),el('span','ÁREA DE TRABALHO'));nav.replaceChildren(brand);for(const v of menus){const b=button(v,()=>go(v),view===v?'work-active':'work-link');b.replaceChildren(navIcon(v),el('span',v));b.setAttribute('aria-current',view===v?'page':'false');nav.append(b);}
   const footer=el('div',null,'work-nav-footer');
@@ -88,10 +89,16 @@ footer.append(support);
  }
   if(real&&view==='Início'){const c=card('Área de trabalho');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'),button('Agendamentos online',()=>go('Portal do paciente'),'secondary'));main.append(c);return;}
   if(view==='Início'){const metrics=el('div',null,'work-metrics');for(const [k,v] of [['Pacientes',data.patients.length],['Atendimentos',data.agenda.length]]){const c=card(k);c.append(el('strong',String(v),'work-number'));metrics.append(c);}main.append(metrics);const c=card('Acesso rápido');c.append(button('Cadastrar paciente fictício',()=>go('Cadastro de pacientes')),button('Abrir pacientes de demonstração',()=>go('Pacientes')),button('Agenda de atendimentos',()=>go('Agenda'),'secondary'));main.append(c);const a=card('Agenda');appointmentList(a,data.agenda);main.append(a);return;}
+  if(real&&view==='Auditoria'){
+   const c=card('Atividade do seu prontuário e cadastro'),rows=el('div'),more=el('div');
+   c.append(el('p','Eventos da clínica atual, sem conteúdo de prontuário. Registros anteriores sem atribuição de clínica e eventos administrativos não aparecem nesta consulta.','muted'),rows,more);main.append(c);
+   async function load(after){const d=await api('audit_page',after?{after}:{});for(const x of d.events){const at=new Date(x.at);rows.append(el('p',at.toLocaleString('pt-BR')+' • '+x.action.replaceAll('_',' ')));}if(!rows.childElementCount)rows.append(el('p','Nenhum evento neste recorte.'));more.replaceChildren();if(d.next)more.append(button('Carregar eventos anteriores',()=>load(d.next),'secondary'));}
+   await load();return;
+  }
   if(real&&view==='Recepção'){await receptionGrants({root:main,api});return;}
-  if(real&&view==='Financeiro'){let next=(await api('list')).next,patients=[...data.patients];await realFinancePanel({root:main,api,owner:true,patients,loadPatients:async()=>{if(next){const p=await api('list',{after:next});patients.push(...p.patients);next=p.next;}return patients;}});return;}
+  if(real&&view==='Financeiro'){let next=data.next,patients=[...data.patients];await realFinancePanel({root:main,api,owner:true,patients,loadPatients:async()=>{if(next){const p=await api('list',{after:next});patients.push(...p.patients);next=p.next;}return patients;}});return;}
   if(real&&view==='Portal do paciente'){
-   let next=(await api('list')).next,patients=[...data.patients];
+   let next=data.next,patients=[...data.patients];
    await realBookingPanel({root:main,api,owner:true,patients,openPatient:async id=>{current=id;await go('Pacientes','Dados')},loadPatients:async()=>{if(next){const p=await api('list',{after:next});patients.push(...p.patients);next=p.next;}return patients;}});
    return;
   }

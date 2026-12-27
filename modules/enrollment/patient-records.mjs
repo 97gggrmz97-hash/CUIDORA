@@ -77,7 +77,18 @@ const financeGuest=financePatientActions.has(b.action);
  if(financeOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realFinance({db,auth,claims:c,check,now},b);}
  if(ownerBookingActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return realScheduling({db,auth,claims:c,check,now},b);}
  const collection=db.collection('clinicalWorkspaces/'+uid+'/patients'),audit=db.collection('clinicalWorkspaces/'+uid+'/audit'),at=()=>now().toISOString();
- const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra});
+ const log=(tx,action,patientId,extra={})=>tx.create(audit.doc(),{actorUid:uid,action,patientId,at:at(),...extra,clinicId:profile.data().clinic?.id||null});
+ if(b.action==='audit_page'){
+  if(sandbox)throw Error('Forbidden');
+  return db.runTransaction(async tx=>{
+   const [a]=await check(tx),clinicId=a.data().clinic?.id||null;
+   let q=audit.orderBy('at','desc');
+   if(b.after){if(!id(b.after))throw Error('Invalid cursor');const cursor=await tx.get(audit.doc(b.after));if(!cursor.exists)throw Error('Invalid cursor');q=q.startAfter(cursor);}
+   const page=await tx.get(q.limit(101)),docs=page.docs.slice(0,100);
+   // Historical entries without clinic attribution are not disclosed. No clinical content or patient identifiers.
+   return {events:docs.filter(d=>Object.hasOwn(d.data(),'clinicId')&&d.data().clinicId===clinicId&&d.data().actorUid===uid).map(d=>({id:d.id,action:d.data().action,at:d.data().at})),next:page.docs.length>100?docs.at(-1).id:null};
+  });
+ }
  if(protocolLibraryActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalProtocols({db,uid,check,now,log},b);}
  if(b.action.startsWith('intake_'))return admissions({db,uid,check,log,collection,now},b);
  if(b.action==='recovery_key'){
@@ -103,9 +114,26 @@ const financeGuest=financePatientActions.has(b.action);
   });
  }
  if(agendaActions.has(b.action))return agendaAction({db,collection:name=>db.collection('clinicalWorkspaces/'+uid+'/'+name),check,at,synthetic:false,audit:(tx,action,extra)=>{log(tx,action,extra.patientId,extra);if(!sandbox)noticeEvent(tx,db,{ownerUid:uid,clinicId:profile.data().clinic?.id||null,epoch:workspace.data().grantEpoch||0,patientId:extra.patientId,action,at:at()});},requirePatient:async(tx,patientId,active)=>{if(!id(patientId))throw Error('Invalid patient');const p=await tx.get(collection.doc(patientId));if(!p.exists||!sameWorkspace(p.data(),(await tx.get(app)).data(),uid)||active&&p.data().status!=='active')throw Error('Forbidden');}},b);
- if(b.action==='list'){const [mine,local]=await check();let q=collection.orderBy('createdAt','desc');
- if(b.after){if(!id(b.after))throw Error('Invalid cursor');const cursor=await collection.doc(b.after).get();if(!cursor.exists||cursor.data().ownerUid!==uid)throw Error('Invalid cursor');q=q.startAfter(cursor)}
- const own=await q.limit(101).get();const inbox=await db.collection('clinicalWorkspaces/'+uid+'/incomingShares').limit(200).get();const shared=[];for(const entry of inbox.docs){const x=entry.data();if(x.active!==true||!id(x.ownerUid)||!id(x.patientId))continue;const p=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId).get(),g=await db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId+'/shares/'+uid).get();const w=await db.doc('productionProfessionalWorkspaces/'+x.ownerUid).get(),a=await db.doc('productionProfessionalApplications/'+x.ownerUid).get();if(p.exists&&currentGrant(g,uid,mine,local,a,w,x.ownerUid,at())&&sameWorkspace(p.data(),a.data(),x.ownerUid))shared.push({id:p.id,ownerUid:x.ownerUid,name:unpack(p.ref.path,p.data()).name,status:p.data().status,shared:true});}const page=own.docs.slice(0,100);return {patients:page.filter(x=>sameWorkspace(x.data(),mine.data(),uid)).map(x=>{const p=unpack(x.ref.path,x.data());return {id:x.id,ownerUid:uid,name:p.name,preferredName:p.preferredName||'',birthDate:p.birthDate,phone:p.phone||p.whatsapp||'',status:p.status}}),shared:b.after?[]:shared,next:own.docs.length>100?page.at(-1).id:null};}
+ if(b.action==='list'){
+  const [mine,local]=await check();let q=collection.orderBy('createdAt','desc');
+  if(b.after){if(!id(b.after))throw Error('Invalid cursor');const cursor=await collection.doc(b.after).get();if(!cursor.exists||cursor.data().ownerUid!==uid)throw Error('Invalid cursor');q=q.startAfter(cursor)}
+  const own=await q.limit(101).get(),shared=[];
+  // A continuation page never needs the inbox. Bound concurrent reads to avoid hundreds of serial network round trips.
+  if(!b.after){
+   const inbox=await db.collection('clinicalWorkspaces/'+uid+'/incomingShares').limit(200).get();
+   for(let i=0;i<inbox.docs.length;i+=10){
+    const results=await Promise.all(inbox.docs.slice(i,i+10).map(async entry=>{
+     const x=entry.data();if(x.active!==true||!id(x.ownerUid)||!id(x.patientId))return null;
+     const [p,g,w,a]=await Promise.all([db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId).get(),db.doc('clinicalWorkspaces/'+x.ownerUid+'/patients/'+x.patientId+'/shares/'+uid).get(),db.doc('productionProfessionalWorkspaces/'+x.ownerUid).get(),db.doc('productionProfessionalApplications/'+x.ownerUid).get()]);
+     return p.exists&&p.data().protectedV1&&currentGrant(g,uid,mine,local,a,w,x.ownerUid,at())&&sameWorkspace(p.data(),a.data(),x.ownerUid)?{id:p.id,ownerUid:x.ownerUid,name:unpack(p.ref.path,p.data()).name,status:p.data().status,shared:true}:null;
+    }));shared.push(...results.filter(Boolean));
+   }
+  }
+  const [current,currentSpace]=await check();
+  if((current.data().clinic?.id||null)!==(mine.data().clinic?.id||null)||(currentSpace.data().grantEpoch||0)!==(local.data().grantEpoch||0))throw Error('Forbidden');
+  const page=own.docs.slice(0,100);
+  return {patients:page.filter(x=>sameWorkspace(x.data(),mine.data(),uid)&&(sandbox||x.data().protectedV1)).map(x=>{const p=unpack(x.ref.path,x.data());return {id:x.id,ownerUid:uid,name:p.name,preferredName:p.preferredName||'',birthDate:p.birthDate,phone:p.phone||p.whatsapp||'',status:p.status}}),shared,next:own.docs.length>100?page.at(-1).id:null};
+ }
  if(b.action==='create'){
   const data=intake(b,now()),ref=collection.doc();
   return db.runTransaction(async tx=>{
@@ -133,7 +161,7 @@ const financeGuest=financePatientActions.has(b.action);
     if(!cursor.exists)throw Error('Invalid cursor');
     query=query.startAfter(cursor);
    }
-   const notes=await tx.get(query.limit(16));
+   const notes=b.action==='detail'&&b.summaryOnly===true?{docs:[]}:await tx.get(query.limit(16));
    const rows=notes.docs.slice(0,15).map(x=>({id:x.id,...unpack(x.ref.path,x.data())}));
    const page={records:rows,next:notes.docs.length>15?rows.at(-1).id:null};
    if(b.action==='history'){log(tx,'history_read',b.patientId,{ownerUid:owner});return page}

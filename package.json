@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test backup/*.test.mjs modules/maps/*.test.mjs modules/enrollment/*.test.mjs"
+    "test": "node --test backup/*.test.mjs modules/maps/*.test.mjs modules/enrollment/*.test.mjs",
+    "build": "node scripts/build-public.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.0.0",

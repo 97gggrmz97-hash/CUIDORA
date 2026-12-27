@@ -37,6 +37,41 @@ async function checkFactor(key,idToken,email,password,auth,uid){
  report('ACTUAL_TOTP_ENROLL_SIGNIN_VERIFIED');
 }
 
+// Live Firebase client probes on new isolated, non-clinical marker documents only.
+// Never read or enumerate existing patient records. Return codes only; clean up even if rules are unexpectedly permissive.
+async function checkDirectDenials(project,users,tokens,db){
+ const marker=randomUUID(), paths=[
+  'clinicalWorkspaces/'+users[0]+'/patients/'+marker,
+  'clinicalWorkspaces/'+users[0]+'/patients/'+marker+'/records/'+marker,
+  'clinicalWorkspaces/'+users[0]+'/audit/'+marker,
+  'clinicalWorkspaces/'+users[0]+'/appointments/'+marker,
+  'productionProfessionalApplications/'+users[0]+'/privateImages/'+marker,
+  'productionProfessionalWorkspaces/'+users[0]+'/validation/'+marker,
+  'homologacao/'+users[0]+'/diagnosticos/'+marker
+ ];
+ const refs=paths.map(p=>db.doc(p)), created=[];
+ try{
+  for(const ref of refs){await ref.create({validationOnly:true,marker});created.push(ref)}
+  const base='https://firestore.googleapis.com/v1/projects/'+project+'/databases/(default)/documents/';
+  const probes=paths.flatMap(path=>[null,...tokens].flatMap(token=>['GET','PATCH'].map(method=>({path,token,method}))));
+  for(let n=0;n<probes.length;n+=8){
+   const results=await Promise.allSettled(probes.slice(n,n+8).map(async({path,token,method})=>{
+    const headers={...(token?{Authorization:'Bearer '+token}:{}),...(method==='PATCH'?{'Content-Type':'application/json'}:{})};
+    const response=await fetch(base+path,{method,headers,...(method==='PATCH'?{body:JSON.stringify({fields:{validationOnly:{booleanValue:true}}})}:{}),signal:AbortSignal.timeout(12000)});
+    // A denied Firebase REST request must be 403; other failures do not establish protection.
+    await response.body?.cancel();
+    assert.equal(response.status,403);
+   }));
+   for(const result of results)if(result.status==='rejected')throw result.reason;
+  }
+  report('LIVE_FIRESTORE_CLIENT_DENIALS_OK_'+probes.length);
+ }finally{
+  const results=await Promise.allSettled(created.map(ref=>ref.delete()));
+  if(results.some(r=>r.status!=='fulfilled'))throw Error('Direct-denial marker cleanup failed');
+  report('LIVE_FIRESTORE_CLIENT_MARKERS_REMOVED');
+ }
+}
+
 async function check(){
  if(process.env.VERCEL_ENV!=='production'){report('PREVIEW_NO_DATA');return}
  const config=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');
@@ -61,6 +96,7 @@ async function check(){
   session.push(data.idToken);
  }
  report('TWO_DISTINCT_LOGINS');
+ stage='direct-client-denial';await checkDirectDenials(config.project_id,created,session,firestore);
  stage='write';
  const register=enrollment({auth,db}),run=management({auth,db,ownerUid:created[1]});
  for(let i=0;i<2;i++){

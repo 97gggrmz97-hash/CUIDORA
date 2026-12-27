@@ -2,6 +2,8 @@
 import {cert,initializeApp,deleteApp} from 'firebase-admin/app';
 import {getSecurityRules} from 'firebase-admin/security-rules';
 import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {normalizePolicy,validateManualPolicyReview} from '../modules/enrollment/rules-review.mjs';
 const report=s=>console.log('CUIDORA_CHECK '+s);
 async function failure(response,label){
  let reason='';try{const e=(await response.json()).error;reason=e?.details?.find(d=>typeof d.reason==='string')?.reason||e?.status||'';}catch{}
@@ -14,26 +16,38 @@ async function main(){
  const credential=cert(sa),app=initializeApp({credential,projectId:sa.project_id},'registration-readiness');
  try{
   try{
-   let rules;
+   let rules,iamDenied=false;
+   try{
    try{rules=await getSecurityRules(app).getFirestoreRuleset()}
    catch{
     // Read the active release directly for a sanitized diagnosis; do not mutate Cloud IAM or rules.
     const headers={Authorization:'Bearer '+(await credential.getAccessToken()).access_token};
     const base='https://firebaserules.googleapis.com/v1/';
     const release=await fetch(base+'projects/'+sa.project_id+'/releases/cloud.firestore',{headers,signal:AbortSignal.timeout(10000)});
-    if(!release.ok){await failure(release,'CLIENT_RULES_RELEASE');throw Error('Rules release unavailable')}
+    if(!release.ok){await failure(release,'CLIENT_RULES_RELEASE');iamDenied=release.status===403;throw Error('Rules release unavailable')}
     const active=(await release.json()).rulesetName;
     if(!/^projects\/cuidora-99c77\/rulesets\/[A-Za-z0-9_-]+$/.test(active||''))throw Error('Unexpected rules release');
     const retrieved=await fetch(base+active,{headers,signal:AbortSignal.timeout(10000)});
-    if(!retrieved.ok){await failure(retrieved,'CLIENT_RULES_READ');throw Error('Rules source unavailable')}
+    if(!retrieved.ok){await failure(retrieved,'CLIENT_RULES_READ');iamDenied=retrieved.status===403;throw Error('Rules source unavailable')}
     const r=await retrieved.json();rules={source:r.source?.files};
    }
-   const normalize=x=>x.replace(/\/\/[^\n]*/g,'').replace(/\s+/g,'');
+   }catch(err){if(!iamDenied)throw err;}
+   const normalize=normalizePolicy;
    const expected=normalize(await readFile(new URL('../firestore.rules',import.meta.url),'utf8'));
-   const files=rules.source.map(x=>normalize(x.content.toString()));
-   const matches=files.length===1&&files[0]===expected;
-   report(matches?'CLIENT_RULES_MATCH_VERSIONED_POLICY':'CLIENT_RULES_REVIEW_REQUIRED');
-   if(!matches)process.exitCode=1;
+   if(rules){
+    const files=rules.source.map(x=>normalize(x.content.toString()));
+    const matches=files.length===1&&files[0]===expected;
+    report(matches?'CLIENT_RULES_MATCH_VERSIONED_POLICY':'CLIENT_RULES_REVIEW_REQUIRED');
+    if(!matches)process.exitCode=1;
+   }else{
+    // An independently inspected active console release is accepted only for a specific
+    // source commit and short review window. The build still MUST pass the live
+    // unauthenticated and authenticated Firestore denial checks and integration tests.
+    const digest=createHash('sha256').update(expected).digest('hex');
+    const verified=iamDenied&&validateManualPolicyReview(process.env.CUIDORA_MANUAL_RULES_REVIEW,{project:sa.project_id,commit:process.env.VERCEL_GIT_COMMIT_SHA,digest,now:Date.now()});
+    report(verified?'CLIENT_RULES_MANUAL_CONSOLE_REVIEW_VERIFIED':'CLIENT_RULES_UNAVAILABLE');
+    if(!verified)process.exitCode=1;
+   }
   }catch(e){const code=String(e?.code||'').split('/').at(-1);report('CLIENT_RULES_UNAVAILABLE'+(/^[a-z0-9_-]{1,40}$/.test(code)?'_'+code.toUpperCase():''));process.exitCode=1}
   const url='https://identitytoolkit.googleapis.com/admin/v2/projects/'+sa.project_id+'/config';
   const headers={Authorization:'Bearer '+(await credential.getAccessToken()).access_token,'Content-Type':'application/json'};

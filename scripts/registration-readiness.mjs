@@ -3,6 +3,10 @@ import {cert,initializeApp,deleteApp} from 'firebase-admin/app';
 import {getSecurityRules} from 'firebase-admin/security-rules';
 import {readFile} from 'node:fs/promises';
 const report=s=>console.log('CUIDORA_CHECK '+s);
+async function failure(response,label){
+ let reason='';try{const e=(await response.json()).error;reason=e?.details?.find(d=>typeof d.reason==='string')?.reason||e?.status||'';}catch{}
+ report(label+'_HTTP_'+response.status+(/^[A-Z0-9_]{1,60}$/.test(reason)?'_'+reason:''));
+}
 async function main(){
  if(process.env.VERCEL_ENV!=='production')return;
  const sa=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');
@@ -17,11 +21,11 @@ async function main(){
     const headers={Authorization:'Bearer '+(await credential.getAccessToken()).access_token};
     const base='https://firebaserules.googleapis.com/v1/';
     const release=await fetch(base+'projects/'+sa.project_id+'/releases/cloud.firestore',{headers,signal:AbortSignal.timeout(10000)});
-    if(!release.ok){report('CLIENT_RULES_RELEASE_HTTP_'+release.status);throw Error('Rules release unavailable')}
+    if(!release.ok){await failure(release,'CLIENT_RULES_RELEASE');throw Error('Rules release unavailable')}
     const active=(await release.json()).rulesetName;
     if(!/^projects\/cuidora-99c77\/rulesets\/[A-Za-z0-9_-]+$/.test(active||''))throw Error('Unexpected rules release');
     const retrieved=await fetch(base+active,{headers,signal:AbortSignal.timeout(10000)});
-    if(!retrieved.ok){report('CLIENT_RULES_READ_HTTP_'+retrieved.status);throw Error('Rules source unavailable')}
+    if(!retrieved.ok){await failure(retrieved,'CLIENT_RULES_READ');throw Error('Rules source unavailable')}
     const r=await retrieved.json();rules={source:r.source?.files};
    }
    const normalize=x=>x.replace(/\/\/[^\n]*/g,'').replace(/\s+/g,'');
@@ -44,12 +48,17 @@ async function main(){
   }
   const enabled=c=>c.mfa?.providerConfigs?.some(p=>p.totpProviderConfig&&p.state==='ENABLED');
   if(enabled(cfg)){report('TOTP_ENABLED');return}
-  if(!process.argv.includes('--enable-totp')){report('TOTP_OFF');process.exitCode=1;return}
+  if(!process.argv.includes('--enable-totp')&&process.env.CUIDORA_BOOTSTRAP_TOTP!=='true'){report('TOTP_OFF');process.exitCode=1;return}
   const providers=cfg.mfa?.providerConfigs||[];
-  if(providers.some(p=>p.totpProviderConfig)){report('EXISTING_TOTP_CONFIGURATION_REVIEW');process.exitCode=1;return}
-  const mfa={...cfg.mfa,providerConfigs:[...providers,{state:'ENABLED',totpProviderConfig:{adjacentIntervals:1}}]};
-  const response=await fetch(url+'?updateMask=mfa',{headers,method:'PATCH',body:JSON.stringify({mfa}),signal:AbortSignal.timeout(10000)});
-  const ok=response.ok&&enabled(await read());report(ok?'TOTP_ENABLED':'TOTP_UNAVAILABLE');if(!ok)process.exitCode=1;
+  const existing=providers.find(p=>p.totpProviderConfig);
+  if(providers.filter(p=>p.totpProviderConfig).length>1){report('EXISTING_TOTP_CONFIGURATION_REVIEW');process.exitCode=1;return}
+  const providerConfigs=existing?providers.map(p=>p===existing?{...p,state:'ENABLED'}:p):[...providers,{state:'ENABLED',totpProviderConfig:{adjacentIntervals:1}}];
+  const mfa={...cfg.mfa,providerConfigs};
+  if(mfa.state==='DISABLED'||mfa.state==='STATE_UNSPECIFIED')mfa.state='ENABLED';
+  const response=await fetch(url+'?updateMask=mfa',{headers:{...headers,'X-Goog-User-Project':sa.project_id},method:'PATCH',body:JSON.stringify({mfa}),signal:AbortSignal.timeout(10000)});
+  if(!response.ok){await failure(response,'TOTP_UPDATE');process.exitCode=1;return}
+  const ok=enabled(await read());report(ok?'TOTP_ENABLED':'TOTP_UNAVAILABLE');if(!ok)process.exitCode=1;
  }finally{await deleteApp(app)}
 }
 main().catch(()=>{report('READINESS_UNAVAILABLE');process.exitCode=1});
+

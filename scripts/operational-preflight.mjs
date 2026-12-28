@@ -16,7 +16,7 @@ if(env.VERCEL_ENV==='production'){
  if(requested&&(!counts||counts.high||counts.critical))throw Error('Clinical release blocked by dependency audit');
 
  const key=env.ANTHROPIC_API_KEY||env.CLAUDE_API_KEY,model=env.ANTHROPIC_MODEL||env.CLAUDE_MODEL;
- const aiRequested=env.CUIDORA_AI_REAL_ENABLED==='true'||env.CUIDORA_AI_PRIVACY_REVIEWED==='true';
+ const aiRequested=env.CUIDORA_AI_REAL_ENABLED==='true'||env.CUIDORA_AI_STRUCTURED_ENABLED==='true';
  let aiPassed=false;
  if(key&&model){
   const started=Date.now();
@@ -31,7 +31,8 @@ if(env.VERCEL_ENV==='production'){
    report(aiPassed?'CLAUDE_SYNTHETIC_OK_MS_'+(Date.now()-started):'CLAUDE_SYNTHETIC_INVALID');
   }catch(e){const code=/^Claude HTTP (\d{3})$/.exec(e.message)?.[1];report(code?'CLAUDE_HTTP_'+code:'CLAUDE_SYNTHETIC_FAILED');}
  }else report('CLAUDE_NOT_CONFIGURED');
- if(aiRequested&&(!runtime.enabled||!aiPassed||env.CUIDORA_AI_REAL_ENABLED!=='true'||env.CUIDORA_AI_PRIVACY_REVIEWED!=='true'))throw Error('AI release blocked');
+ if(aiRequested&&(!runtime.enabled||!aiPassed||env.CUIDORA_AI_REAL_ENABLED!=='true'||env.CUIDORA_AI_STRUCTURED_ENABLED!=='true'))throw Error('AI release blocked');
  report(env.RESEND_API_KEY&&env.CUIDORA_EMAIL_FROM?'EMAIL_CONFIG_PRESENT_UNVERIFIED':'EMAIL_NOT_CONFIGURED');
  report(env.CUIDORA_WHATSAPP_TOKEN&&env.CUIDORA_WHATSAPP_PHONE_ID&&env.CUIDORA_WHATSAPP_API_VERSION&&env.CUIDORA_WHATSAPP_TEMPLATE?'WHATSAPP_CONFIG_PRESENT_UNVERIFIED':'WHATSAPP_NOT_CONFIGURED');
 }
+

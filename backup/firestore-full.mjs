@@ -49,3 +49,23 @@ export async function restoreIsolated({manifestPath,store,key,target,sourceProje
  return {count,verified:true};
 }
 function sort(x){return Array.isArray(x)?x.map(sort):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sort(x[k])])):x}
+
+
+// Real, temporary restore rehearsal inside a reserved, server-only namespace.
+// This does not replace an independent-project disaster recovery exercise.
+export async function restoreNamespace({manifestPath,store,key,api,namespace,maxMs=180000,now=Date.now}){
+ const started=now(),m=restore(await store.get(manifestPath),key);
+ if(m.source!==api.root||!/^clinicalRecoveryDrills\/[a-f0-9-]{36}$/.test(namespace)||!Array.isArray(m.parts))throw Error('Invalid restore namespace');
+ const rows=[],seen=new Set();
+ for(const [i,p] of m.parts.entries()){
+  const envelope=await store.get(p.name),part=restore(envelope,key);
+  if(envelope.digest!==p.digest||part.id!==m.id||part.number!==i||part.rows.length!==p.count)throw Error('Invalid backup chunk');
+  for(const row of part.rows){if(typeof row.path!=='string'||row.path.split('/').length%2!==0||seen.has(row.path)||!row.fields||typeof row.fields!=='object')throw Error('Invalid restore document');seen.add(row.path);rows.push(row);}
+ }
+ if(rows.length!==m.count)throw Error('Invalid restore count');
+ for(let i=0;i<rows.length;i+=5){
+  if(now()-started>maxMs)throw Error('Restore rehearsal timed out');
+  await Promise.all(rows.slice(i,i+5).map(async row=>{const path=namespace+'/'+row.path;await api.insert(path,row.fields);const r=await api.read(path);if(digest(sort(r.fields||{}))!==digest(sort(row.fields)))throw Error('Restore rehearsal mismatch');}));
+ }
+ return {verified:true,count:rows.length,scope:'real-firestore-isolated-namespace'};
+}

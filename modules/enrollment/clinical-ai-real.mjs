@@ -2,13 +2,14 @@ import {pack,unpack} from './clinical-storage.mjs';
 import {createClinicalEngine,claudeAdapter} from '../ai/clinical-engine.mjs';
 import {createHash} from 'node:crypto';
 import {validDate} from './agenda.mjs';
+import {aiContextScope,structuredContext} from './ai-context.mjs';
 export const clinicalAIActions=new Set(['ai_real_list','ai_real_authorize','ai_real_generate','ai_real_manual','ai_real_review']);
 export const planKinds={therapy:'Plano terapêutico',next_session:'Próxima sessão',monthly:'Planejamento mensal',home:'Atividades domiciliares',progress:'Análise de evoluções'};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const str=(v,n,required=true)=>{if(typeof v!=='string'||v.length>n||required&&!v.trim())throw Error('Invalid plan');return v.trim()};
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const deny=()=>{throw Error('Forbidden')};
-export function realAIReady(env=process.env){return env.CUIDORA_AI_REAL_ENABLED==='true'&&env.CUIDORA_AI_PRIVACY_REVIEWED==='true'&&!!(env.ANTHROPIC_API_KEY||env.CLAUDE_API_KEY)&&!!(env.ANTHROPIC_MODEL||env.CLAUDE_MODEL)}
+export function realAIReady(env=process.env){return env.CUIDORA_AI_REAL_ENABLED==='true'&&env.CUIDORA_AI_STRUCTURED_ENABLED==='true'&&!!(env.ANTHROPIC_API_KEY||env.CLAUDE_API_KEY)&&!!(env.ANTHROPIC_MODEL||env.CLAUDE_MODEL)}
 export function planContent(b){
  if(!Object.hasOwn(planKinds,b.kind))throw Error('Invalid plan');
  if(!Array.isArray(b.suggestions)||!b.suggestions.length||b.suggestions.length>40||!Array.isArray(b.limitations)||b.limitations.length>40)throw Error('Invalid plan');
@@ -30,19 +31,19 @@ export async function clinicalAI({db,uid,ref,check,permission,now,log,env=proces
  };
  const consent=async(tx,ctx)=>{
   const s=await tx.get(authRef),x=s.data();
-  if(!s.exists||x.active!==true||x.epoch!==ctx.epoch||x.clinicId!==ctx.clinic||Date.parse(x.expiresAt)<=now().getTime())deny();
+  if(!s.exists||x.active!==true||x.scope!==aiContextScope||x.epoch!==ctx.epoch||x.clinicId!==ctx.clinic||Date.parse(x.expiresAt)<=now().getTime())deny();
   return x;
  };
  if(b.action==='ai_real_list')return txrun(async(tx,ctx)=>{
   const s=await tx.get(authRef),q=await tx.get(plans.orderBy('createdAt','desc').limit(100));
   const r=await tx.get(ref.collection('records').orderBy('createdAt','desc').limit(100));
-  const x=s.data();const authorization=s.exists&&x.active===true&&x.epoch===ctx.epoch&&x.clinicId===ctx.clinic&&Date.parse(x.expiresAt)>now().getTime();
+  const x=s.data();const authorization=s.exists&&x.active===true&&x.scope===aiContextScope&&x.epoch===ctx.epoch&&x.clinicId===ctx.clinic&&Date.parse(x.expiresAt)>now().getTime();
   return {enabled:realAIReady(env),authorized:authorization,expiresAt:authorization?x.expiresAt:null,plans:q.docs.filter(d=>d.data().protectedV1).map(d=>({id:d.id,...unpack(d.ref.path,d.data())})),sources:r.docs.filter(d=>d.data().status==='finalized'&&d.data().protectedV1).map(d=>({id:d.id,kind:d.data().kind,createdAt:d.data().createdAt}))};
  });
  if(b.action==='ai_real_authorize')return txrun(async(tx,ctx)=>{
-  active(ctx);if(typeof b.active!=='boolean'||b.confirmed!==true)throw Error('Invalid confirmation');
+  active(ctx);if(typeof b.active!=='boolean'||b.confirmed!==true||(b.active&&b.scope!==aiContextScope))throw Error('Invalid confirmation');
   const reference=str(b.reference,500);const expiresAt=new Date(now().getTime()+90*86400000).toISOString();
-  tx.set(authRef,{active:b.active,epoch:ctx.epoch,clinicId:ctx.clinic,expiresAt,updatedAt:at(),...pack(authRef.path,{reference})});log(tx,b.active?'ai_authorization_recorded':'ai_authorization_revoked',ref.id);return {ok:true};
+  tx.set(authRef,{active:b.active,scope:aiContextScope,epoch:ctx.epoch,clinicId:ctx.clinic,expiresAt,updatedAt:at(),...pack(authRef.path,{reference})});log(tx,b.active?'ai_authorization_recorded':'ai_authorization_revoked',ref.id);return {ok:true};
  });
  if(b.action==='ai_real_review')return txrun(async(tx,ctx)=>{
   active(ctx);if(!id(b.id)||!['approve','discard'].includes(b.decision)||b.confirmed!==true)throw Error('Invalid plan');
@@ -66,13 +67,8 @@ export async function clinicalAI({db,uid,ref,check,permission,now,log,env=proces
   tx.create(operation,{kind:data.kind,status:'pending_review',version:0,createdAt:at(),requestHash:hash([data,sourceIds]),...pack(operation.path,{...data,sourceIds,origin:'manual'})});log(tx,'clinical_plan_created',ref.id,{planId:operation.id});return {id:operation.id};
  });
  if(!realAIReady(env))throw Error('AI privacy review required');
- if(b.deidentified!==true||b.confirmed!==true||!Array.isArray(b.sources)||b.sources.length<1||b.sources.length>20)throw Error('Invalid plan sources');
- const sourceIds=b.sources.map(s=>s.id),records=b.sources.map((s,i)=>{
-  const content=str(s.text,2000);
-  // Additional defense, not a claim of anonymous data: direct identifiers must be removed by the clinician.
-  if(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{2}[/-]\d{2}[/-]\d{4}\b/i.test(content))throw Error('Invalid deidentified source');
-  return {id:'R'+(i+1),text:content,status:'finalized'};
- });
+ if(b.scope!==aiContextScope||b.confirmed!==true)throw Error('Invalid plan sources');
+ const records=structuredContext(b.sources),sourceIds=b.sources.map(s=>s.id);
  const period=planContent({kind:b.kind,period:b.period,summary:'x',suggestions:['x'],limitations:[]}).period;
  const requestHash=hash([b.kind,period,b.sources]);
  const prepared=await txrun(async(tx,ctx)=>{
@@ -102,3 +98,4 @@ export async function clinicalAI({db,uid,ref,check,permission,now,log,env=proces
   throw Error('AI generation unavailable');
  }
 }
+

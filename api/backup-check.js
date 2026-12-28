@@ -12,7 +12,8 @@ export default async function handler(req,res){
  try{
  const key=Buffer.from(process.env.CUIDORA_RECORD_BACKUP_KEY_V1||process.env.BACKUP_ENCRYPTION_KEY||'','base64');
  if(key.length!==32||!process.env.BLOB_READ_WRITE_TOKEN)throw Error('Configuration missing');
- if(process.env.VERCEL_ENV==='production'&&process.env.CUIDORA_FULL_BACKUP_ENABLED==='true'){
+ if(process.env.VERCEL_ENV==='production'){
+  if(process.env.CUIDORA_FULL_BACKUP_ENABLED!=='true')return res.status(503).json({error:'Full backup not enabled'});
   const config=JSON.parse(process.env.FIREBASE_CLINICAL_SERVICE_ACCOUNT_JSON||'{}');if(config.project_id!=='cuidora-99c77'||!process.env.CUIDORA_RECORD_BACKUP_KEY_V1)throw Error('Configuration missing');
   const {cert}=await import('firebase-admin/app'),credential=cert(config),token=(await credential.getAccessToken()).access_token;
   const store={put:(name,data)=>put(name,JSON.stringify(data),{access:'private',contentType:'application/json'}),get:async name=>{const r=await get(name,{access:'private',useCache:false});if(!r||r.statusCode!==200)throw Error('Read failed');return JSON.parse(await new Response(r.stream).text())}};
@@ -32,4 +33,5 @@ export default async function handler(req,res){
  return res.status(200).json(report);
  }catch{return res.status(503).json({error:'Backup validation failed'});}
 }
+
 

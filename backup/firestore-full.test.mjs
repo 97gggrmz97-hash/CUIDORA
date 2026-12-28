@@ -9,3 +9,12 @@ test('backup includes missing ancestors and nested attachment documents; verifie
  await assert.rejects(restoreIsolated({manifestPath:report.manifest,key:randomBytes(32),store,target}));
  await assert.rejects(restoreIsolated({manifestPath:report.manifest,key,store,target:source}),/Forbidden/);
 });
+
+test('complete restore rehearsed in a reserved namespace without touching source paths',async()=>{
+ const root='projects/cuidora-99c77/databases/(default)/documents',data=new Map([['clinical/a',{a:{stringValue:'input'}}]]),saved=new Map(),store={put:async(k,v)=>saved.set(k,v),get:async k=>saved.get(k)},key=randomBytes(32);
+ const source={root,collections:async p=>({collectionIds:p===''?['clinical']:[]}),documents:async()=>({documents:[{name:root+'/clinical/a',fields:data.get('clinical/a')}]}),insert:async(p,f)=>{assert(p.startsWith('clinicalRecoveryDrills/'));assert(!data.has(p));data.set(p,f)},read:async p=>({fields:data.get(p)})};
+ const {manifest}=await backupFirestore({api:source,key,store});
+ const {restoreNamespace}=await import('./firestore-full.mjs');const namespace='clinicalRecoveryDrills/12345678-1234-1234-1234-123456789abc';
+ assert.deepEqual(await restoreNamespace({manifestPath:manifest,store,key,api:source,namespace}),{verified:true,count:1,scope:'real-firestore-isolated-namespace'});
+ assert.deepEqual(data.get(namespace+'/clinical/a'),data.get('clinical/a'));await assert.rejects(restoreNamespace({manifestPath:manifest,store,key,api:source,namespace:'clinical/a'}));
+});

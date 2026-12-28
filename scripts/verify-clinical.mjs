@@ -136,6 +136,30 @@ async function run(){
   assert((await call('detail',{patientId})).records.some(r=>r.id===issued.id&&r.kind==='clinical_report'));
   await assert.rejects(invoke('two',{action:'report_list',patientId,ownerUid:'one'}),/Forbidden/);
   report('REAL_FIRESTORE_REPORT_FINALIZED_REFERENCED_PRIVATE_OK');
+  stage='abfw-library';
+  await assert.rejects(call('abfw_images_status',{patientId}),/Forbidden/);
+  await call('abfw_license',{patientId,edition:'Teste isolado',reference:'Fixture técnica, sem material protegido',licensed:true});
+  const fakeImage=Buffer.concat([Buffer.from([255,216]),Buffer.alloc(128,7),Buffer.from([255,217])]).toString('base64');
+  await call('abfw_images_batch',{patientId,mode:'vocabulary',licensed:true,images:[{index:0,jpeg:fakeImage},{index:1,jpeg:fakeImage}]});
+  assert.equal((await call('abfw_images_status',{patientId})).counts.vocabulary,2);
+  assert.equal((await call('abfw_image_get',{patientId,mode:'vocabulary',index:1})).jpeg,fakeImage);
+  await assert.rejects(invoke('two',{action:'abfw_image_get',patientId,ownerUid:'one',mode:'vocabulary',index:1}),/Forbidden/);
+  report('ABFW_PRIVATE_BATCH_WRITE_RELOAD_SCOPE_OK');
+  stage='real-ai';
+  if(process.env.CUIDORA_AI_REAL_ENABLED==='true'&&process.env.CUIDORA_AI_STRUCTURED_ENABLED==='true'){
+   const ai={patientId,kind:'therapy',operationId:randomUUID(),sources:[{id:final.recordId,domain:'language',observation:'assisted'}],scope:'structured_clinical_context_v1',confirmed:true};
+   await assert.rejects(call('ai_real_generate',ai),/Forbidden/);
+   await call('ai_real_authorize',{patientId,active:true,confirmed:true,scope:'structured_clinical_context_v1',reference:'Autorização de teste, sem dados pessoais'});
+   const generated=await call('ai_real_generate',ai);assert.equal(generated.status,'pending_review');
+   const plans=await call('ai_real_list',{patientId}),draft=plans.plans.find(p=>p.id===generated.id);
+   assert(draft&&draft.origin==='claude'&&draft.sourceIds.includes(final.recordId));
+   await call('ai_real_review',{patientId,id:draft.id,version:draft.version,decision:'approve',confirmed:true,summary:draft.summary,suggestions:draft.suggestions,limitations:draft.limitations});
+   assert((await call('ai_real_list',{patientId})).plans.some(p=>p.id===draft.id&&p.status==='approved'));
+   await call('ai_real_authorize',{patientId,active:false,confirmed:true,reference:'Revogação do teste'});
+   await assert.rejects(call('ai_real_generate',{...ai,operationId:randomUUID()}),/Forbidden/);
+   report('REAL_CLAUDE_STRUCTURED_CONSENT_DRAFT_APPROVAL_REVOCATION_OK');
+  }
+
 
   stage='isolation';
   for(const uid of ['two','desk','peer'])await assert.rejects(invoke(uid,{action:'detail',patientId,ownerUid:'one'}),/Forbidden/);

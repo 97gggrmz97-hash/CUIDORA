@@ -2,7 +2,7 @@ import {createHash,randomUUID,createHmac,timingSafeEqual} from 'node:crypto';
 import {validDate} from './agenda.mjs';
 import {pack,unpack,sameWorkspace} from './clinical-storage.mjs';
 import {authorizeRealBooking} from './portal-booking-real.mjs';
-export const financeOwnerActions=new Set(['finance_list_real','finance_add_real','finance_settle_real','finance_cancel_real','finance_receipt_real','finance_provider_status','finance_provider_connect','finance_checkout_verify','finance_fiscal_record','finance_fiscal_read']);
+export const financeOwnerActions=new Set(['finance_list_real','finance_add_real','finance_settle_real','finance_cancel_real','finance_receipt_real','finance_provider_status','finance_provider_validate','finance_provider_connect','finance_checkout_verify','finance_fiscal_record','finance_fiscal_read']);
 export const financePatientActions=new Set(['portal_finance_list','portal_finance_receipt','portal_finance_checkout','portal_finance_verify']);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const cents=x=>Number.isSafeInteger(x)&&x>0&&x<=100000000;
@@ -75,7 +75,12 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   if(!s.exists||!same(s.data(),c)||!s.data().protectedV1)throw Error('Invalid payment provider');
   return {...unpack(ref.path,s.data()),ref};
  }
- if(b.action==='finance_provider_status')return txrun(async(tx,c)=>{const s=await tx.get(conf(c));return {connected:s.exists&&same(s.data(),c),merchantId:s.exists&&same(s.data(),c)?s.data().merchantId:null,webhookConfigured:s.exists&&same(s.data(),c)&&s.data().webhookConfigured===true}});
+ if(b.action==='finance_provider_status')return txrun(async(tx,c)=>{const s=await tx.get(conf(c)),valid=s.exists&&same(s.data(),c)&&!!s.data().protectedV1;return {connected:valid,merchantId:valid?s.data().merchantId:null,webhookConfigured:valid&&s.data().webhookConfigured===true,verifiedAt:valid?s.data().verifiedAt||null:null}});
+ if(b.action==='finance_provider_validate'){
+  const initial=await txrun(async(tx,c)=>{const r=conf(c),s=await tx.get(r);if(!s.exists||!same(s.data(),c)||!s.data().protectedV1)throw Error('Invalid payment provider');return {id:s.data().merchantId,stamp:s.data().updatedAt,token:unpack(r.path,s.data()).accessToken}});
+  const u=await mp(initial.token,'/users/me',{},send);if(String(u.id)!==initial.id||u.site_id!=='MLB')throw Error('Invalid payment provider');
+  return txrun(async(tx,c)=>{const r=conf(c),s=await tx.get(r);if(!s.exists||!same(s.data(),c)||s.data().merchantId!==initial.id||s.data().updatedAt!==initial.stamp||unpack(r.path,s.data()).accessToken!==initial.token)deny();tx.update(r,{verifiedAt:at()});audit(tx,c,'finance_merchant_verified');return {connected:true,verifiedAt:at(),webhookConfigured:s.data().webhookConfigured===true};});
+ }
  if(b.action==='finance_provider_connect'){
   if(typeof b.accessToken!=='string'||!/^APP_USR-[A-Za-z0-9_-]{20,250}$/.test(b.accessToken)||b.confirmed!==true)throw Error('Invalid payment provider');
   if(b.webhookSecret!==undefined&&b.webhookSecret!==''&&(typeof b.webhookSecret!=='string'||b.webhookSecret.length<16||b.webhookSecret.length>250))throw Error('Invalid payment provider');
@@ -85,7 +90,7 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
    const r=conf(c),s=await tx.get(r);
    if(s.exists&&(!same(s.data(),c)||s.data().merchantId!==String(u.id)))throw Error('Invalid payment merchant change');
    const webhookSecret=b.webhookSecret||(s.exists&&s.data().protectedV1?unpack(r.path,s.data()).webhookSecret||null:null);
-   tx.set(r,{...pack(r.path,{accessToken:b.accessToken,webhookSecret}),webhookConfigured:!!webhookSecret,ownerUid:c.ownerUid,clinicId:c.clinicId,synthetic:false,merchantId:String(u.id),updatedAt:at()});audit(tx,c,'finance_merchant_connected');return {connected:true};
+   tx.set(r,{...pack(r.path,{accessToken:b.accessToken,webhookSecret}),webhookConfigured:!!webhookSecret,ownerUid:c.ownerUid,clinicId:c.clinicId,synthetic:false,merchantId:String(u.id),updatedAt:at(),verifiedAt:at()});audit(tx,c,'finance_merchant_connected');return {connected:true};
   });
  }
  if(b.action.endsWith('_list')||b.action==='finance_list_real')return txrun(async(tx,c)=>{
@@ -252,3 +257,4 @@ export async function drainFinanceReconciliation({db,auth,now=()=>new Date(),sen
  }));
  return {checked,failed};
 }
+

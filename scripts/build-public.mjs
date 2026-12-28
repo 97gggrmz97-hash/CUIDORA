@@ -4,7 +4,7 @@ import {resolve,dirname,relative,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url)),out=resolve(root,'public');
 const entries=['index.html','cadastro.html','gestao-profissionais.html','painel-profissional.html','portal-paciente.html','mapa-es.html'];
-const permittedModules=new Set(['abfw','account-ui','agenda','anamnesis-fields','assessment-guidance','auth-messages','clinical-templates','consent','details','factor','home-plan','modalities','record-questions','specialty-data','session-table']);
+const permittedModules=new Set(['abfw','ai-context','account-ui','agenda','anamnesis-fields','assessment-guidance','auth-messages','clinical-templates','consent','details','factor','home-plan','modalities','record-questions','specialty-data','session-table']);
 const seen=new Set();
 async function include(path){
  const rel=relative(root,path).replaceAll('\\','/');

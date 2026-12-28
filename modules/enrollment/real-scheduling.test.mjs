@@ -243,15 +243,15 @@ test('fiscal reconciliation is manual official-record tracking only; cross-clini
  const consolidated=await invoke('two',{action:'finance_clinic_report',...range});assert.equal(consolidated.totals.receipts,5000);assert.equal(consolidated.ownerCount,2);
  await invoke('one',{action:'finance_report_revoke',recipientUid:'two'});assert.equal((await invoke('two',{action:'finance_clinic_report',...range})).totals.receipts,0);
 });
-test('Claude real route sends only clinician-typed summaries and aliases, persists draft, revocation blocks provider',async()=>{
+test('Claude real route sends only controlled clinical descriptors and aliases, persists draft, revocation blocks provider',async()=>{
  const {invoke,m,db,now}=setup(),patientId='p1',ref=db.doc(base+'patients/'+patientId);
  const {recordId}=await invoke('one',{action:'record_add',patientId,kind:'evolution',modality:'therapy',fields:{observations:'Raw confidential synthetic patient text'},session:{date:'2026-12-24',start:'08:00',end:'08:40'},confirmed:true,requestId:randomUUID(),version:0});
- const deps={db,uid:'one',ref,now,check:async tx=>[await tx.get(db.doc('productionProfessionalApplications/one')),await tx.get(db.doc('productionProfessionalWorkspaces/one'))],permission:async tx=>unpack(ref.path,(await tx.get(ref)).data()),log:()=>{},env:{CUIDORA_AI_REAL_ENABLED:'true',CUIDORA_AI_PRIVACY_REVIEWED:'true',ANTHROPIC_API_KEY:'mock',ANTHROPIC_MODEL:'mock'}};
+ const deps={db,uid:'one',ref,now,check:async tx=>[await tx.get(db.doc('productionProfessionalApplications/one')),await tx.get(db.doc('productionProfessionalWorkspaces/one'))],permission:async tx=>unpack(ref.path,(await tx.get(ref)).data()),log:()=>{},env:{CUIDORA_AI_REAL_ENABLED:'true',CUIDORA_AI_STRUCTURED_ENABLED:'true',ANTHROPIC_API_KEY:'mock',ANTHROPIC_MODEL:'mock'}};
  let calls=0;
  const complete=async({input})=>{calls++;const parsed=JSON.parse(input);assert.equal(parsed.records[0].id,'R1');assert(!input.includes(recordId));assert(!input.includes('Raw confidential'));assert(!input.includes('p1'));return {summary:'Fictitious suggested plan',suggestions:['Review'],limitations:['Limited'],sourceIds:['R1']}};
- const b={action:'ai_real_generate',kind:'home',operationId:randomUUID(),sources:[{id:recordId,text:'Fictitious deidentified summary'}],deidentified:true,confirmed:true};
+ const b={action:'ai_real_generate',kind:'home',operationId:randomUUID(),sources:[{id:recordId,domain:'speech',observation:'assisted'}],scope:'structured_clinical_context_v1',confirmed:true};
  await assert.rejects(clinicalAI({...deps,complete},b),/Forbidden/);assert.equal(calls,0);
- await invoke('one',{action:'ai_real_authorize',patientId,active:true,confirmed:true,reference:'Synthetic consent'});
+ await invoke('one',{action:'ai_real_authorize',patientId,active:true,confirmed:true,scope:'structured_clinical_context_v1',reference:'Synthetic consent'});
  const draft=await clinicalAI({...deps,complete},b);assert.equal(draft.status,'pending_review');assert.equal(calls,1);
  assert.equal((await clinicalAI({...deps,complete},b)).id,draft.id);assert.equal(calls,1);
  const stored=m.get(ref.path+'/clinicalPlans/'+draft.id);assert.equal(stored.summary,undefined);
@@ -273,6 +273,7 @@ test('online checkout, signed webhook, reconciliation and repeat notification us
   return {ok:true,json:async()=>response};
  };
  await realFinance({db,auth,claims:{uid:'one'},check,now,send},{action:'finance_provider_connect',accessToken,webhookSecret:secret,confirmed:true});
+ assert.equal((await realFinance({db,auth,claims:{uid:'one'},check,now,send},{action:'finance_provider_validate'})).connected,true);
  await realFinance({db,auth,claims:{uid:'family',email:'family@example.test',email_verified:true},now,send},{action:'portal_finance_checkout',requestId:'req1',id:entryId});
  assert(m.has(orderIndexRef(db,orderId).path));
  const ts=String(Math.floor(now().getTime()/1000)),requestId='test-request',signature='ts='+ts+',v1='+createHmac('sha256',secret).update('id:'+orderId.toLowerCase()+';request-id:'+requestId+';ts:'+ts+';').digest('hex');
@@ -283,3 +284,4 @@ test('online checkout, signed webhook, reconciliation and repeat notification us
  const ledger=m.get(base+'financeEntries/'+entryId);assert.equal(ledger.status,'paid');assert.equal(m.get(base+'patients/p1/finance/'+entryId).status,'paid');
  await reconcileOnlinePayment({db,auth,orderId,now,send});assert.equal(m.get(base+'financeEntries/'+entryId).version,ledger.version);
 });
+

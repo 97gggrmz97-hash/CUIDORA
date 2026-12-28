@@ -94,6 +94,7 @@ export async function clinicalAI({db,uid,ref,check,permission,now,log,env=proces
    tx.update(operation,{status:'pending_review',...pack(operation.path,{...data,sourceIds:[...new Set(cited)],origin:'claude'})});log(tx,'clinical_ai_draft_created',ref.id,{planId:operation.id});return {id:operation.id,status:'pending_review'};
   });
  }catch(err){
+  if(ref.path.startsWith('clinicalValidation/')&&env.VERCEL_ENV==='production'){const known=['Forbidden','Invalid AI output','Invalid plan','Context mismatch','Invalid AI daily limit','Invalid AI output','Invalid clinical context'];const status=/^Claude HTTP (\d{3})$/.exec(String(err.message||''));console.log('CUIDORA_CHECK AI_FIXTURE_ERROR_'+(status?'HTTP_'+status[1]:known.includes(err.message)?err.message.toUpperCase().replace(/[^A-Z0-9]+/g,'_'):String(err.code||err.constructor?.name||'ERROR').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40)));}
   await txrun(async(tx,ctx)=>{const s=await tx.get(operation);if(s.exists&&s.data().status==='generating'&&s.data().requestHash===requestHash&&ctx.epoch===prepared.epoch&&ctx.clinic===prepared.clinic){tx.update(operation,{status:'failed'});log(tx,'ai_generation_failed',ref.id,{planId:operation.id})}}).catch(()=>{});
   throw Error('AI generation unavailable');
  }

@@ -148,14 +148,14 @@ async function run(){
   stage='real-ai';
   if(process.env.CUIDORA_AI_REAL_ENABLED==='true'&&process.env.CUIDORA_AI_STRUCTURED_ENABLED==='true'){
    const ai={patientId,kind:'therapy',operationId:randomUUID(),sources:[{id:final.recordId,domain:'language',observation:'assisted'}],scope:'structured_clinical_context_v1',confirmed:true};
-   await assert.rejects(call('ai_real_generate',ai),/Forbidden/);
-   await call('ai_real_authorize',{patientId,active:true,confirmed:true,scope:'structured_clinical_context_v1',reference:'Autorização de teste, sem dados pessoais'});
-   const generated=await call('ai_real_generate',ai);assert.equal(generated.status,'pending_review');
-   const plans=await call('ai_real_list',{patientId}),draft=plans.plans.find(p=>p.id===generated.id);
+   stage='real-ai-denial';await assert.rejects(call('ai_real_generate',ai),/Forbidden/);
+   stage='real-ai-consent';await call('ai_real_authorize',{patientId,active:true,confirmed:true,scope:'structured_clinical_context_v1',reference:'Autorização de teste, sem dados pessoais'});
+   stage='real-ai-generate';const generated=await call('ai_real_generate',ai);assert.equal(generated.status,'pending_review');
+   stage='real-ai-list';const plans=await call('ai_real_list',{patientId}),draft=plans.plans.find(p=>p.id===generated.id);
    assert(draft&&draft.origin==='claude'&&draft.sourceIds.includes(final.recordId));
-   await call('ai_real_review',{patientId,id:draft.id,version:draft.version,decision:'approve',confirmed:true,summary:draft.summary,suggestions:draft.suggestions,limitations:draft.limitations});
+   stage='real-ai-review';await call('ai_real_review',{patientId,id:draft.id,version:draft.version,decision:'approve',confirmed:true,summary:draft.summary,suggestions:draft.suggestions,limitations:draft.limitations});
    assert((await call('ai_real_list',{patientId})).plans.some(p=>p.id===draft.id&&p.status==='approved'));
-   await call('ai_real_authorize',{patientId,active:false,confirmed:true,reference:'Revogação do teste'});
+   stage='real-ai-revoke';await call('ai_real_authorize',{patientId,active:false,confirmed:true,reference:'Revogação do teste'});
    await assert.rejects(call('ai_real_generate',{...ai,operationId:randomUUID()}),/Forbidden/);
    report('REAL_CLAUDE_STRUCTURED_CONSENT_DRAFT_APPROVAL_REVOCATION_OK');
   }
@@ -230,4 +230,4 @@ async function run(){
   report('CLINICAL_FIXTURES_REMOVED');
  }
 }
-run().catch(e=>{report('FAILED '+stage+' '+String(e.code||e.constructor?.name||'unknown').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,60));if(/Invalid key/.test(e.message))report('INVALID_BACKUP_KEY');if(/private access|private store/i.test(e.message))report('PRIVATE_STORAGE_UNAVAILABLE');if(/token|unauthorized/i.test(e.message))report('STORAGE_AUTH_REQUIRED');process.exitCode=1});
+run().catch(e=>{report('FAILED '+stage+' '+String(e.code||e.constructor?.name||'unknown').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,60));if(stage.startsWith('real-ai')){const allowed=['Forbidden','Invalid plan','Invalid plan sources','Invalid plan sources','Invalid confirmation','Invalid version','AI generation unavailable','AI privacy review required','Invalid AI output'];if(allowed.includes(e.message))report('AI_DIAGNOSTIC_'+e.message.toUpperCase().replace(/[^A-Z0-9]+/g,'_'));}if(/Invalid key/.test(e.message))report('INVALID_BACKUP_KEY');if(/private access|private store/i.test(e.message))report('PRIVATE_STORAGE_UNAVAILABLE');if(/token|unauthorized/i.test(e.message))report('STORAGE_AUTH_REQUIRED');process.exitCode=1});

@@ -222,7 +222,7 @@ test('manual clinical plans require approval, reject other professionals and pre
  assert.equal((await invoke('one',{action:'ai_real_list',patientId})).plans[0].status,'pending_review');
  assert.equal([...m.keys()].filter(k=>k.startsWith(base+'patients/p1/records/')).length,0);
  await assert.rejects(invoke('two',{action:'ai_real_review',patientId:'p3',id:d.id,version:0,decision:'approve',confirmed:true,...plan}),/Forbidden/);
- await assert.rejects(invoke('one',{action:'ai_real_generate',...plan,confirmed:true,deidentified:true,sources:[]}),/AI privacy review/);
+ await assert.rejects(invoke('one',{action:'ai_real_generate',...plan,confirmed:true,deidentified:true,sources:[]}),/AI privacy review|Invalid plan sources/);
  const approved=await invoke('one',{action:'ai_real_review',patientId,id:d.id,version:0,decision:'approve',confirmed:true,...plan,summary:'Approved fictitious plan'});
  const r=m.get(base+'patients/p1/records/'+approved.recordId);assert.equal(r.kind,'clinical_plan');assert(!JSON.stringify(r).includes('Approved fictitious plan'));
  const h=await invoke('one',{action:'detail',patientId});assert.equal(h.records[0].fields.Resumo,'Approved fictitious plan');

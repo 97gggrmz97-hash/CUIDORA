@@ -1,3 +1,4 @@
+import {noticeProvider,noticeProviderActions} from './notice-providers.mjs';
 import {clinicalReports,reportActions} from './clinical-reports.mjs';
 import {clinicFinance,clinicFinanceActions} from './finance-clinic.mjs';
 import {specialtySchemas,validateMeasurements} from './specialty-data.mjs';
@@ -72,6 +73,7 @@ const financeGuest=financePatientActions.has(b.action);
  let initialScope;
  async function check(tx){const [a,w]=await Promise.all([get(app,tx),get(space,tx)]);if(!compatible(a,w,uid,sandbox)||a.data().email!==u.email||(w.data().sessionAfter&&(!c.auth_time||c.auth_time<=w.data().sessionAfter)))throw Error('Forbidden');const scope=JSON.stringify([a.data().clinic?.id||null,w.data().grantEpoch||0]);if(initialScope!==undefined&&scope!==initialScope)throw Error('Forbidden');return [a,w];}
  const [profile,workspace]=await check();initialScope=JSON.stringify([profile.data().clinic?.id||null,workspace.data().grantEpoch||0]);
+ if(noticeProviderActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return noticeProvider({db,auth,claims:c,check,now},b);}
  if(noticeOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error("Forbidden");return noticeSettings({db,auth,claims:c,check,now},b);}
  if(receptionOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return receptionService({db,auth,claims:c,check,now},b);}
  if(documentOwnerActions.has(b.action)){if(!enabled||sandbox)throw Error('Forbidden');return clinicalDocuments({db,auth,claims:c,check,now},b);}

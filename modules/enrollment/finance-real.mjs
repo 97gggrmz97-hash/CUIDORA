@@ -1,9 +1,10 @@
 import {createHash,randomUUID,createHmac,timingSafeEqual} from 'node:crypto';
+import {pixConfig,pixPayload,pixQr} from './pix.mjs';
 import {validDate} from './agenda.mjs';
 import {pack,unpack,sameWorkspace} from './clinical-storage.mjs';
 import {authorizeRealBooking} from './portal-booking-real.mjs';
-export const financeOwnerActions=new Set(['finance_list_real','finance_add_real','finance_settle_real','finance_cancel_real','finance_receipt_real','finance_provider_status','finance_provider_validate','finance_provider_connect','finance_checkout_verify','finance_fiscal_record','finance_fiscal_read']);
-export const financePatientActions=new Set(['portal_finance_list','portal_finance_receipt','portal_finance_checkout','portal_finance_verify']);
+export const financeOwnerActions=new Set(['finance_list_real','finance_add_real','finance_settle_real','finance_cancel_real','finance_receipt_real','finance_provider_status','finance_provider_validate','finance_provider_connect','finance_checkout_verify','finance_fiscal_record','finance_fiscal_read','finance_pix_status','finance_pix_save','finance_pix_disable','finance_pix_payload']);
+export const financePatientActions=new Set(['portal_finance_list','portal_finance_receipt','portal_finance_checkout','portal_finance_verify','portal_finance_pix_payload']);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const cents=x=>Number.isSafeInteger(x)&&x>0&&x<=100000000;
 const deny=()=>{throw Error('Forbidden')};
@@ -75,6 +76,22 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   if(!s.exists||!same(s.data(),c)||!s.data().protectedV1)throw Error('Invalid payment provider');
   return {...unpack(ref.path,s.data()),ref};
  }
+ const pixRef=c=>db.doc('clinicalWorkspaces/'+c.ownerUid+'/financeConfig/pix');
+ const readPix=async(tx,c)=>{const r=pixRef(c),s=await tx.get(r);return s.exists&&same(s.data(),c)&&s.data().active===true&&s.data().protectedV1?unpack(r.path,s.data()):null};
+ if(b.action==='finance_pix_status')return txrun(async(tx,c)=>{const p=await readPix(tx,c);return {active:!!p,keyType:p?.keyType||null,masked:p?'••••'+p.key.slice(-4):null,name:p?.name||null,city:p?.city||null}});
+ if(['finance_pix_save','finance_pix_disable'].includes(b.action))return txrun(async(tx,c)=>{
+  const r=pixRef(c),s=await tx.get(r);if(s.exists&&!same(s.data(),c))deny();
+  if(b.confirmed!==true)throw Error('Invalid Pix configuration');
+  if(b.action==='finance_pix_save'){const p=pixConfig(b);tx.set(r,{...pack(r.path,p),active:true,ownerUid:c.ownerUid,clinicId:c.clinicId,synthetic:false,updatedAt:at()});}
+  else if(s.exists)tx.delete(r);
+  audit(tx,c,b.action);return {ok:true};
+ });
+ if(['finance_pix_payload','portal_finance_pix_payload'].includes(b.action))return txrun(async(tx,c)=>{
+  const {x}=await entry(tx,c),p=await readPix(tx,c);
+  if(!p||x.kind!=='income'||x.status!=='pending'||!x.patientId||x.checkout&&x.checkout.status!=='closed')throw Error('Invalid Pix configuration');
+  const txid=hash([c.ownerUid,c.clinicId,x.id]).slice(0,25).toUpperCase(),payload=pixPayload(p,x.cents,txid);
+  audit(tx,c,'finance_pix_generated',{entryId:x.id});return {payload,qr:pixQr(payload),key:p.key,name:p.name,cents:x.cents,txid};
+ });
  if(b.action==='finance_provider_status')return txrun(async(tx,c)=>{const s=await tx.get(conf(c)),valid=s.exists&&same(s.data(),c)&&!!s.data().protectedV1;return {connected:valid,merchantId:valid?s.data().merchantId:null,webhookConfigured:valid&&s.data().webhookConfigured===true,verifiedAt:valid?s.data().verifiedAt||null:null}});
  if(b.action==='finance_provider_validate'){
   const initial=await txrun(async(tx,c)=>{const r=conf(c),s=await tx.get(r);if(!s.exists||!same(s.data(),c)||!s.data().protectedV1)throw Error('Invalid payment provider');return {id:s.data().merchantId,stamp:s.data().updatedAt,token:unpack(r.path,s.data()).accessToken}});
@@ -107,7 +124,8 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   }
   const totals={receipts:0,expenses:0,receivable:0,overdue:0,payable:0};
   for(const r of items){if(r.kind==='income'&&r.status==='paid')totals.receipts+=r.cents;if(r.kind==='expense'&&r.status==='paid')totals.expenses+=r.cents;if(r.kind==='income'&&r.status==='pending'){totals.receivable+=r.cents;if(r.dueDate<today(now))totals.overdue+=r.cents}if(r.kind==='expense'&&r.status==='pending')totals.payable+=r.cents;}
-  audit(tx,c,'finance_read');return {items,totals};
+  const pix=!!(await readPix(tx,c)),online=await tx.get(conf(c));
+  audit(tx,c,'finance_read');return {items,totals,payments:{pix,online:online.exists&&same(online.data(),c)&&!!online.data().protectedV1}};
  });
  if(b.action==='finance_add_real')return txrun(async(tx,c)=>{
   if(!['income','expense'].includes(b.kind)||!cents(b.cents)||!validDate(b.date)||!validDate(b.dueDate)||!id(b.operationId)||b.operationId.length<16)throw Error('Invalid finance');
@@ -133,7 +151,7 @@ export async function realFinance({db,auth,claims,check,now=()=>new Date(),send=
   const {p}=await patient(tx,c,x.patientId),app=await tx.get(db.doc('productionProfessionalApplications/'+c.ownerUid));
   audit(tx,c,'finance_receipt_read',{entryId:x.id});
   // This is a payment acknowledgement, not a fiscal document or Receita Saúde receipt.
-  return {receipt:{number:x.id,patientName:p.name,professionalName:app.data().displayName||app.data().name||'Profissional',cents:x.cents,paidAt:x.paidAt,method:x.method}};
+  return {receipt:{number:x.id,patientName:p.name,professionalName:app.data().displayName||app.data().name||'Profissional',cents:x.cents,paidAt:x.paidAt,method:x.method,fiscalStatus:x.fiscalStatus||'not_recorded'}};
  });
  if(['finance_fiscal_record','finance_fiscal_read'].includes(b.action))return txrun(async(tx,c)=>{
   const e=await entry(tx,c),x=e.x;

@@ -16,7 +16,7 @@ function setup(){
  const db={doc,collection:col,runTransaction(fn){
   const job=queue.then(async()=>{
    const writes=[];
-   const tx={get:async ref=>{assert.equal(writes.length,0,'all reads must precede writes');return ref.get()},create:(r,v)=>writes.push(()=>{assert(!m.has(r.path));m.set(r.path,structuredClone(v))}),update:(r,v)=>writes.push(()=>{assert(m.has(r.path));m.set(r.path,{...m.get(r.path),...structuredClone(v)})}),set:(r,v)=>writes.push(()=>m.set(r.path,structuredClone(v)))};
+   const tx={get:async ref=>{assert.equal(writes.length,0,'all reads must precede writes');return ref.get()},create:(r,v)=>writes.push(()=>{assert(!m.has(r.path));m.set(r.path,structuredClone(v))}),update:(r,v)=>writes.push(()=>{assert(m.has(r.path));m.set(r.path,{...m.get(r.path),...structuredClone(v)})}),set:(r,v)=>writes.push(()=>m.set(r.path,structuredClone(v))),delete:r=>writes.push(()=>m.delete(r.path))};
    const result=await fn(tx);writes.forEach(f=>f());return result;
   });queue=job.catch(()=>{});return job;
  }};
@@ -285,3 +285,21 @@ test('online checkout, signed webhook, reconciliation and repeat notification us
  await reconcileOnlinePayment({db,auth,orderId,now,send});assert.equal(m.get(base+'financeEntries/'+entryId).version,ledger.version);
 });
 
+
+test('Optional bank Pix: encrypted key, owner and patient isolation, QR does not settle, disabled does not affect ledger',async()=>{
+ const {invoke,m,owner,guest}=setup();
+ const key='00000000-0000-4000-8000-000000000000';
+ const a=await invoke('one',{action:'finance_pix_save',keyType:'evp',key,name:'TESTE QR',city:'VITORIA',confirmed:true});
+ assert(a.ok);const stored=m.get(base+'financeConfig/pix');assert(!JSON.stringify(stored).includes(key));assert.equal((await invoke('two',{action:'finance_pix_status'})).active,false);
+ assert.equal((await invoke('one',{action:'finance_pix_status'})).masked,'••••0000');
+ const entry=await invoke('one',{action:'finance_add_real',kind:'income',patientId:'p1',category:'Test',cents:12345,date:'2026-12-24',dueDate:'2026-12-24',...op()});
+ const r=await invoke('one',{action:'finance_pix_payload',id:entry.id});assert.match(r.payload,/br\.gov\.bcb\.pix/);assert.match(r.payload,/5406123\.45/);assert.match(r.qr,/^data:image\/svg\+xml;base64,/);
+ assert.equal((await invoke('one',{action:'finance_list_real',...range})).items[0].status,'pending');
+ await assert.rejects(invoke('two',{action:'finance_pix_payload',id:entry.id}),/Forbidden/);
+ await assert.rejects(invoke('other',{action:'portal_finance_pix_payload',requestId:'req2',id:entry.id}),/Forbidden/);
+ await assert.rejects(invoke('family',{action:'finance_pix_status'}),/Forbidden/);
+ await invoke('one',{action:'finance_pix_disable',confirmed:true});
+ assert.equal((await invoke('one',{action:'finance_list_real',...range})).payments.pix,false);
+ await assert.rejects(invoke('one',{action:'finance_pix_payload',id:entry.id}),/Invalid Pix/);
+ assert.equal((await invoke('one',{action:'finance_list_real',...range})).items[0].status,'pending');
+});

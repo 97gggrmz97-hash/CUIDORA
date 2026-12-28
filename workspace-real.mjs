@@ -1,3 +1,4 @@
+import {noticeSettingsPanel} from '/notice-settings-panel.mjs';
 import {clinicalRequest} from './clinical-request.mjs';
 import {agendaPanel} from '/agenda-panel.mjs?v=2';
 import {receptionGrants} from '/reception-panel.mjs';
@@ -49,7 +50,7 @@ footer.append(support);
   note.append(el('strong',profile.history[0].notice+' '),button('Ver avisos do cadastro',profile.openAccount,'secondary'));
   main.append(note);
  }
- if(view==='Início'){const c=card('Acesso rápido');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'),button('Agendamentos online',()=>go('Portal do paciente'),'secondary'));main.append(c);await indicators(main,true);return;}
+ if(view==='Início'){noticeSettingsPanel({root:main,api});const c=card('Acesso rápido');c.append(button('Abrir agenda',()=>go('Agenda')),button('Pacientes e prontuários',()=>go('Pacientes'),'secondary'),button('Agendamentos online',()=>go('Portal do paciente'),'secondary'));main.append(c);await indicators(main,true);return;}
  if(view==='Indicadores'){await indicators(main);return;}
  if(view==='Auditoria'){
   const c=card('Atividade do seu prontuário e cadastro'),rows=el('div'),more=el('div');c.append(el('p','Eventos da clínica atual, sem conteúdo de prontuário.','muted'),rows,more);main.append(c);

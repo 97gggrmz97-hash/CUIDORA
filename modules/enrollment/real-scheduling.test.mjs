@@ -303,3 +303,28 @@ test('Optional bank Pix: encrypted key, owner and patient isolation, QR does not
  await assert.rejects(invoke('one',{action:'finance_pix_payload',id:entry.id}),/Invalid Pix/);
  assert.equal((await invoke('one',{action:'finance_list_real',...range})).items[0].status,'pending');
 });
+
+test('ABFW independent real API modes store and reload encrypted samples and all 118 vocabulary slots',async()=>{
+ const {invoke,m}=setup(),patientId='p1';
+ const call=(action,b={})=>invoke('one',{action,patientId,...b});
+ await call('abfw_license',{edition:'Test edition',reference:'Isolated fixture',licensed:true});
+ const jpeg=Buffer.concat([Buffer.from([255,216]),Buffer.alloc(128,7),Buffer.from([255,217])]).toString('base64');
+ for(let i=0;i<118;i+=8)await call('abfw_images_batch',{mode:'vocabulary',licensed:true,images:Array.from({length:Math.min(8,118-i)},(_,j)=>({index:i+j,jpeg}))});
+ assert.equal((await call('abfw_images_status')).counts.vocabulary,118);
+ assert.equal((await call('abfw_image_get',{mode:'vocabulary',index:117})).jpeg,jpeg);
+ await assert.rejects(call('abfw_image_get',{mode:'fluency',index:0}),/Invalid ABFW/);
+ const baseSample={duration:120,context:'Test sample',transcription:'',interpretation:'Reviewed fixture',manualChecked:true};
+ const modes=[['pragmatics',{...baseSample,childActs:12,partnerActs:8,channels:{verbal:10,vocal:2,gestural:4},functions:[{label:'Fixture',count:12}]},'actsPerMinute',6],['fluency',{...baseSample,words:100,syllables:200,commonTotal:5,stutteringTotal:3,disfluencies:[{kind:'common',label:'Fixture A',count:5},{kind:'stuttering',label:'Fixture B',count:3}]},'discontinuity',4]];
+ for(const [mode,row,k,n] of modes){
+  const form={mode,rows:[row],position:0,analysis:{},draftVersion:0};
+  assert.equal((await call('abfw_save',form)).version,1);
+  assert.deepEqual((await call('abfw_load')).forms[mode].rows,[row]);
+  const result=await call('abfw_finalize',{...form,draftVersion:1,confirmed:true});
+  assert.equal(result.summary[k],n);
+  assert.equal(m.get(base+'patients/p1/records/'+result.id).rows,undefined);
+  assert.deepEqual((await call('abfw_get_record',{recordId:result.id})).rows,[row]);
+  await assert.rejects(invoke('two',{action:'abfw_get_record',patientId:'p3',recordId:result.id}),/Forbidden/);
+ }
+ assert.equal((await call('abfw_load')).forms.pragmatics.status,'finalized');
+ assert.equal((await call('abfw_load')).forms.fluency.status,'finalized');
+});

@@ -1,6 +1,7 @@
 import {pack,unpack} from './clinical-storage.mjs';
 import {createHash} from 'node:crypto';
 import {modeItems,modes,validateAssessment,validateAnalysis,assessmentSummary} from './abfw.mjs';
+import {isObservation} from './abfw-observation.mjs';
 import {createAbfwLibrary} from './abfw-library.mjs';
 import {sessionInfo} from './clinical-storage.mjs';
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
@@ -66,15 +67,15 @@ export async function clinicalProtocols({db,uid,check,now,ref=null,permission=nu
  });
  const licensed=async(tx,clinic)=>{const s=await tx.get(licenseRef);if(!s.exists||s.data().ownerUid!==uid||s.data().clinicId!==clinic||!s.data().protectedV1)forbidden();return unpack(licenseRef.path,s.data())};
  if(b.action==='abfw_load')return run(async(tx,clinic)=>{
-  const s=await tx.get(licenseRef);if(!s.exists||s.data().clinicId!==clinic)return {licensed:false,forms:{}};
+  const s=await tx.get(licenseRef);if(!s.exists||s.data().ownerUid!==uid||s.data().clinicId!==clinic||!s.data().protectedV1)return {licensed:false,forms:{}};
   const docs=await Promise.all(modes.map(m=>tx.get(ref.collection('abfwDrafts').doc(m))));
   return {licensed:true,forms:Object.fromEntries(docs.map((d,i)=>[modes[i],d.exists?unpack(d.ref.path,d.data()):{}]))};
  });
  if(b.action==='abfw_images_status')return run(async(tx,clinic,p)=>{
   await licensed(tx,clinic);if(p.status!=='active')forbidden();
-  const q=await tx.get(col('abfwImages').limit(153)),counts={naming:0,vocabulary:0};
+  const query=col('abfwImages').limit(153);const q=await tx.get(typeof query.select==='function'?query.select('ownerUid','clinicId','mode','index'):query),counts={naming:0,vocabulary:0};
   // No image bytes returned: report imports from the licensed professional's own account.
-  const known=new Map(['naming','vocabulary'].flatMap(m=>Array.from({length:modeItems(m).length},(_,i)=>[hash([m,i]),m])));for(const d of q.docs){const x=d.data(),mode=known.get(d.id);if(x.ownerUid===uid&&x.clinicId===clinic&&x.protectedV1&&mode)counts[mode]++;}
+  const known=new Map(['naming','vocabulary'].flatMap(m=>Array.from({length:modeItems(m).length},(_,i)=>[hash([m,i]),m])));for(const d of q.docs){const x=d.data(),mode=known.get(d.id);if(x.ownerUid===uid&&x.clinicId===clinic&&mode===x.mode&&Number.isInteger(x.index))counts[mode]++;}
   return {counts,expected:{naming:34,vocabulary:118}};
  });
  if(b.action==='abfw_images_batch'){
@@ -87,11 +88,11 @@ export async function clinicalProtocols({db,uid,check,now,ref=null,permission=nu
   });
  }
  if(['abfw_image_get','abfw_image_put'].includes(b.action)){
-  if(!modes.includes(b.mode)||!Number.isInteger(b.index)||b.index<0||b.index>=modeItems(b.mode).length||b.mode==='imitation')throw Error('Invalid ABFW');
+  if(!['naming','vocabulary'].includes(b.mode)||!Number.isInteger(b.index)||b.index<0||b.index>=modeItems(b.mode).length)throw Error('Invalid ABFW');
   const image=col('abfwImages').doc(hash([b.mode,b.index]));
   const result=await run(async(tx,clinic,p)=>{
    await licensed(tx,clinic);if(p.status!=='active')forbidden();const s=await tx.get(image);
-   if(b.action==='abfw_image_get')return {jpeg:s.exists&&s.data().clinicId===clinic?unpack(image.path,s.data()).jpeg:null};
+   if(b.action==='abfw_image_get')return {jpeg:s.exists&&s.data().ownerUid===uid&&s.data().clinicId===clinic?unpack(image.path,s.data()).jpeg:null};
    if(b.licensed!==true||typeof b.jpeg!=='string'||b.jpeg.length>85000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.jpeg))throw Error('Invalid ABFW image');
    const bytes=Buffer.from(b.jpeg,'base64');if(bytes.length<100||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)throw Error('Invalid ABFW image');
    tx.set(image,{clinicId:clinic,ownerUid:uid,mode:b.mode,index:b.index,...pack(image.path,{jpeg:b.jpeg})});log(tx,'abfw_image_imported',ref.id,{mode:b.mode,index:b.index});return {ok:true};
@@ -111,7 +112,7 @@ export async function clinicalProtocols({db,uid,check,now,ref=null,permission=nu
   if(!Number.isInteger(position)||position<0||position>=rows.length)throw Error('Invalid ABFW');
   if(final){
    const summary=assessmentSummary(b.mode,rows,null),record=ref.collection('records').doc();
-   finalized(tx,a,record,{kind:'abfw',recordType:'abfw_assessment',mode:b.mode,edition:license.edition,rows,analysis,summary,fields:{'Modalidade':b.mode,'Edição':license.edition,'Interpretação clínica':analysis.inventory||'Registro descritivo; interpretação conforme manual da edição.'}},p);
+   finalized(tx,a,record,{kind:'abfw',recordType:'abfw_assessment',mode:b.mode,edition:license.edition,rows,analysis,summary,fields:{'Modalidade':b.mode,'Edição':license.edition,'Interpretação clínica':(isObservation(b.mode)?rows[0].interpretation:analysis.inventory)||'Registro descritivo; interpretação conforme manual da edição.'}},p);
    tx.set(r,{version:version+1,status:'finalized',recordId:record.id,...pack(r.path,{rows,position,analysis})});return {id:record.id,version:version+1,summary};
   }
   tx.set(r,{version:version+1,status:'draft',...pack(r.path,{rows,position,analysis})});log(tx,'abfw_draft_saved',ref.id);return {version:version+1};

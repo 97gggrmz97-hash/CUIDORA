@@ -157,12 +157,29 @@ async function run(){
   stage='abfw-library';
   await assert.rejects(call('abfw_images_status',{patientId}),/Forbidden/);
   await call('abfw_license',{patientId,edition:'Teste isolado',reference:'Fixture técnica, sem material protegido',licensed:true});
-  const fakeImage=Buffer.concat([Buffer.from([255,216]),Buffer.alloc(128,7),Buffer.from([255,217])]).toString('base64');
-  await call('abfw_images_batch',{patientId,mode:'vocabulary',licensed:true,images:[{index:0,jpeg:fakeImage},{index:1,jpeg:fakeImage}]});
-  assert.equal((await call('abfw_images_status',{patientId})).counts.vocabulary,2);
-  assert.equal((await call('abfw_image_get',{patientId,mode:'vocabulary',index:1})).jpeg,fakeImage);
-  await assert.rejects(invoke('two',{action:'abfw_image_get',patientId,ownerUid:'one',mode:'vocabulary',index:1}),/Forbidden/);
-  report('ABFW_PRIVATE_BATCH_WRITE_RELOAD_SCOPE_OK');
+  const fakeImage='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0iiiigD//2Q=='; // an original blank JPEG, not a clinical stimulus
+  for(let i=0;i<118;i+=8)await call('abfw_images_batch',{patientId,mode:'vocabulary',licensed:true,images:Array.from({length:Math.min(8,118-i)},(_,j)=>({index:i+j,jpeg:fakeImage}))});
+  assert.equal((await call('abfw_images_status',{patientId})).counts.vocabulary,118);
+  assert.equal((await call('abfw_image_get',{patientId,mode:'vocabulary',index:117})).jpeg,fakeImage);
+  await assert.rejects(invoke('two',{action:'abfw_image_get',patientId,ownerUid:'one',mode:'vocabulary',index:117}),/Forbidden/);
+  await assert.rejects(call('abfw_image_get',{patientId,mode:'pragmatics',index:0}),/Invalid ABFW/);
+  report('ABFW_PRIVATE_118_IMAGES_BATCH_WRITE_RELOAD_SCOPE_OK');
+  stage='abfw-observations';
+  const samples=[
+   ['pragmatics',{duration:120,context:'Technical test',transcription:'',interpretation:'Reviewed isolated fixture',manualChecked:true,childActs:12,partnerActs:8,channels:{verbal:10,vocal:2,gestural:4},functions:[{label:'Fixture',count:12}]},'actsPerMinute',6],
+   ['fluency',{duration:60,context:'Technical test',transcription:'',interpretation:'Reviewed isolated fixture',manualChecked:true,words:100,syllables:200,commonTotal:5,stutteringTotal:3,disfluencies:[{kind:'common',label:'Fixture A',count:5},{kind:'stuttering',label:'Fixture B',count:3}]},'discontinuity',4]
+  ];
+  for(const [mode,row,metric,value] of samples){
+   const args={patientId,mode,rows:[row],position:0,analysis:{},draftVersion:0};
+   assert.equal((await call('abfw_save',args)).version,1);
+   assert.deepEqual((await call('abfw_load',{patientId})).forms[mode].rows,[row]);
+   await assert.rejects(call('abfw_finalize',{...args,draftVersion:1}),/confirmation/);
+   const finalized=await call('abfw_finalize',{...args,draftVersion:1,confirmed:true});assert.equal(finalized.summary[metric],value);
+   assert.deepEqual((await call('abfw_get_record',{patientId,recordId:finalized.id})).rows,[row]);
+   await assert.rejects(invoke('two',{action:'abfw_get_record',patientId,recordId:finalized.id}),/Forbidden/);
+   await assert.rejects(call('abfw_save',{...args,draftVersion:0}),/version/);
+  }
+  report('ABFW_PRAGMATICS_FLUENCY_FIRESTORE_FINALIZED_ISOLATED_OK');
   stage='real-ai';
   if(process.env.CUIDORA_AI_REAL_ENABLED==='true'&&process.env.CUIDORA_AI_STRUCTURED_ENABLED==='true'){
    const ai={patientId,kind:'therapy',operationId:randomUUID(),sources:[{id:final.recordId,domain:'language',observation:'assisted'}],scope:'structured_clinical_context_v1',confirmed:true};

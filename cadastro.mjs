@@ -5,7 +5,10 @@ const $=id=>document.getElementById(id);const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynw
 const readExtras=extraFields($('extras'));
 const ufs='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
 function ufSelect(){const s=document.createElement('select');s.required=true;for(const uf of ['',...ufs]){const o=document.createElement('option');o.value=uf;o.textContent=uf||'Selecione a UF';s.append(o);}return s;}
-$('state').replaceChildren(...ufSelect().children);
+const registrationState=$('state');
+registrationState.replaceChildren(...ufSelect().children);
+registrationState.value='';
+registrationState.required=true;
 function addLocation(){if($('locations').children.length>=20)return;const row=document.createElement('div');row.className='draft';const label=document.createElement('label');label.textContent='Cidade de atendimento';const city=document.createElement('input');city.required=true;city.maxLength=100;city.placeholder='Ex.: Barra de São Francisco';city.dataset.city='1';label.append(city);const sl=document.createElement('label');sl.textContent='Estado do atendimento';const state=ufSelect();state.dataset.uf='1';sl.append(state);const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Remover cidade';remove.onclick=()=>{if($('locations').children.length>1)row.remove();};row.append(label,sl,remove);$('locations').append(row);}
 addLocation();$('add-location').onclick=addLocation;
 const fonoAreas=['Linguagem e comunicação','Fala e articulação','Fluência','Autismo e comunicação','Motricidade orofacial','Deglutição e disfagia','Voz','Audiologia e audiometria','Amamentação','Teste da linguinha','Teste da orelhinha','BERA','Alimentação infantil','Comunicação alternativa e aumentativa'];

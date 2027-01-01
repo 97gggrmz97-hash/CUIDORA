@@ -1,7 +1,32 @@
 {
   "headers": [
     {
-      "source": "/((?!mapa-es\\.html$).*)",
+      "source": "/(cadastro|gestao-profissionais|painel-profissional|portal-paciente|portal-homologacao|painel-homologacao).html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com; img-src 'self' data:; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        }
+      ]
+    },
+    {
+      "source": "/((?!$|index\\.html$|portal-homologacao\\.html$|painel-homologacao\\.html$|mapa-es\\.html$|cadastro\\.html$|gestao-profissionais\\.html$|painel-profissional\\.html$|portal-paciente\\.html$).*)",
       "headers": [
         {
           "key": "X-Content-Type-Options",
@@ -38,15 +63,87 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; script-src 'self'; connect-src https://xzhuyktqmrtygmvmtgir.supabase.co; style-src 'self'; frame-src https://maps.google.com https://www.google.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+          "value": "default-src 'none'; script-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com; style-src 'self'; frame-src https://maps.google.com https://www.google.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         }
       ]
     }
   ],
   "crons": [
     {
+      "path": "/api/registration-mail",
+      "schedule": "15 7 * * *"
+    },
+    {
       "path": "/api/backup-check",
       "schedule": "0 6 1,15 * *"
+    },
+    {
+      "path": "/api/finance-reconcile",
+      "schedule": "30 8 * * *"
     }
-  ]
+  ],
+  "installCommand": "npm ci && npm test",
+  "functions": {
+    "api/backup-check.js": {
+      "maxDuration": 300
+    },
+    "api/finance-reconcile.js": {
+      "maxDuration": 120
+    },
+    "api/patient-records.js": {
+      "maxDuration": 60
+    }
+  },
+  "outputDirectory": "public",
+  "buildCommand": "node scripts/operational-preflight.mjs && node scripts/verify-registration.mjs && node scripts/verify-operations.mjs && node scripts/verify-clinical.mjs && npm run build"
 }

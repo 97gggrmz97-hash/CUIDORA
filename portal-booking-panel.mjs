@@ -1,0 +1,30 @@
+export async function portalPanel({root,api,role,patients=[],openPatient}){
+ const e=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;},area=e('section',null,'work-card'),message=e('p',null,'work-status'),results=e('div');message.setAttribute('role','status');root.append(area);let busy=false,reschedule=null;
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),until=new Date(Date.parse(today)+30*86400000).toISOString().slice(0,10);
+ const input=(type,v='')=>{const x=e('input');x.type=type;x.value=v;return x;};const label=(t,x)=>{const n=e('label',t);n.append(x);return n;};const select=items=>{const x=e('select');for(const [v,t] of items){const o=e('option',t);o.value=v;x.append(o);}return x;};
+ const button=(t,fn)=>{const b=e('button',t,'secondary');b.type='button';b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{await fn();}catch(err){message.textContent=err.message;}finally{busy=false;b.disabled=false;}};return b;};
+ const money=n=>(Number(n||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),types={therapy:'Terapia',assessment:'Avaliação',exam:'Exame',consult:'Consulta',return:'Retorno'},statuses={scheduled:'Agendado',confirmed:'Confirmado',completed:'Realizado',no_show:'Faltou',cancelled:'Cancelado'};
+ const from=input('date',today),to=input('date',until),patient=select((patients.length?patients:[{id:'demo1',displayName:'Paciente fictício 01'},{id:'demo2',displayName:'Paciente fictício 02'}]).map(p=>[p.id,p.displayName]));
+ area.append(e('h2',role==='patient'?'Meus agendamentos':role==='reception'?'Recepção':'Portal e recepção'),e('p','Ambiente exclusivamente fictício. Nenhum pagamento real ou prontuário clínico é exibido no portal.'),message);
+ if(role==='owner'){
+  const date=input('date',today),start=input('time','09:00'),end=input('time','09:40'),type=select(Object.entries(types)),price=input('number','100');price.min='0';price.max='10000';price.step='0.01';
+  const c=e('section',null,'draft');c.append(e('h3','Disponibilizar horários'),label('Data',date),label('Início',start),label('Término',end),label('Tipo',type),label('Valor fictício em R$',price),button('Publicar horário',async()=>{await api('portal_slot_add',{date:date.value,start:start.value,end:end.value,type:type.value,cents:Math.round(Number(price.value)*100)});message.textContent='Horário publicado.';await refresh();}));
+  const grants=e('div'),kind=select([['patient','Paciente / responsável'],['reception','Recepção']]),code=e('output');code.setAttribute('aria-live','polite');const link=e('a','Abrir portal do paciente e recepção');link.href='/portal-homologacao.html';link.target='_blank';link.rel='noopener noreferrer';
+  c.append(e('h3','Acesso temporário por código'),label('Perfil',kind),label('Paciente fictício',patient),button('Gerar código válido por 7 dias',async()=>{const d=await api('portal_invite',{role:kind.value,patientId:patient.value});code.textContent=d.token;await listGrants();}),code,link,grants);
+  async function listGrants(){const d=await api('portal_grants');grants.replaceChildren();for(const g of d.grants.filter(x=>x.active)){const row=e('div',null,'draft');row.append(e('p',g.role+' • '+(g.patientId||'recepção')+' • '+g.expiresAt.slice(0,10)),button('Revogar acesso',async()=>{await api('portal_revoke',{id:g.id});code.textContent='';await listGrants();}));grants.append(row);}}
+  area.append(c);await listGrants();
+ }else if(role==='reception')area.append(label('Paciente fictício para marcar consulta',patient));
+ area.append(label('De',from),label('Até',to),button('Atualizar agenda',refresh),results);
+ async function refresh(){const range={from:from.value,to:to.value},[slots,bookings]=await Promise.all([api('portal_slots',range),api('portal_bookings',range)]);results.replaceChildren(e('h3','Horários disponíveis'));
+ if(reschedule)results.append(e('p','Selecione o novo horário para reagendar.'),button('Desistir do reagendamento',async()=>{reschedule=null;await refresh();}));
+ if(!slots.slots.length)results.append(e('p','Nenhum horário disponível.'));
+ for(const s of slots.slots){const row=e('article',null,'draft');row.append(e('p',s.date+' • '+s.start+'–'+s.end+' • '+types[s.type]+' • '+money(s.cents)),button(reschedule?'Escolher novo horário':'Agendar',async()=>{if(!confirm('Confirmar a operação fictícia?'))return;if(reschedule){await api('portal_change',{id:reschedule.id,version:reschedule.version,status:'reschedule',slotId:s.id});reschedule=null;}else await api('portal_book',{slotId:s.id,patientId:patient.value});message.textContent='Agendamento registrado.';await refresh();}));if(role==='owner')row.append(button('Retirar horário',async()=>{await api('portal_slot_close',{id:s.id});await refresh();}));results.append(row);}
+ results.append(e('h3','Atendimentos pelo portal'));if(!bookings.bookings.length)results.append(e('p','Nenhum atendimento no período.'));
+ for(const a of bookings.bookings){const row=e('article',null,'draft');row.append(e('p',a.date+' • '+a.start+'–'+a.end+' • '+types[a.type]+' • '+statuses[a.status]+' • '+money(a.cents)+(role!=='patient'?' • '+(patients.find(p=>p.id===a.patientId)?.displayName||a.patientId):'')));
+ const change=s=>button({confirmed:'Confirmar',completed:'Registrar realizado',no_show:'Registrar falta',cancelled:'Cancelar'}[s],async()=>{if(s==='cancelled'&&!confirm('Cancelar este atendimento fictício?'))return;await api('portal_change',{id:a.id,version:a.version,status:s});message.textContent='Situação atualizada.';await refresh();});
+ if(['scheduled','confirmed'].includes(a.status)){if(a.status==='scheduled')row.append(change('confirmed'));row.append(button('Reagendar',async()=>{reschedule=a;await refresh();}),change('cancelled'));if(role!=='patient')row.append(change('completed'),change('no_show'));}
+ if(role==='owner'&&openPatient)row.append(button('Abrir prontuário',()=>openPatient(a.patientId)));results.append(row);
+ }}
+ await refresh();
+}
+

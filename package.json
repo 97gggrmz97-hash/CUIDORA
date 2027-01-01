@@ -3,9 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test backup/crypto.test.mjs modules/maps/*.test.mjs"
+    "test": "node --test backup/*.test.mjs modules/maps/*.test.mjs modules/enrollment/*.test.mjs",
+    "build": "node scripts/build-public.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "^2.0.0"
+    "@vercel/blob": "2.9.0",
+    "firebase-admin": "14.7.0"
+  },
+  "overrides": {
+    "zod": "4.6.6"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }
+

@@ -1,0 +1,2 @@
+# Planejamento individual
+Estrutura dos modelos enviados: objetivo, técnica, fisiologia, materiais, dosagem, duração e observações. Tabelas por paciente e data, revisão explícita, observações anexadas ao histórico. Demonstração apenas. Biblioteca técnica validada ainda não conectada; fisiologia sem fonte fica não verificada, sem referências fabricadas. Não usar os exercícios dos modelos como prescrição universal.

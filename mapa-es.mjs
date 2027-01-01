@@ -1,11 +1,33 @@
-import {login,counts} from './modules/maps/live.mjs';
+import {authenticate} from './modules/enrollment/factor.mjs';
+import {cities} from './modules/maps/municipalities.mjs';
 import {indicators,mapUrl} from './modules/maps/indicators.mjs';
-const cities="Afonso Cláudio|Água Doce do Norte|Águia Branca|Alegre|Alfredo Chaves|Alto Rio Novo|Anchieta|Apiacá|Aracruz|Atílio Vivácqua|Baixo Guandu|Barra de São Francisco|Boa Esperança|Bom Jesus do Norte|Brejetuba|Cachoeiro de Itapemirim|Cariacica|Castelo|Colatina|Conceição da Barra|Conceição do Castelo|Divino de São Lourenço|Domingos Martins|Dores do Rio Preto|Ecoporanga|Fundão|Governador Lindenberg|Guaçuí|Guarapari|Ibatiba|Ibiraçu|Ibitirama|Iconha|Irupi|Itaguaçu|Itapemirim|Itarana|Iúna|Jaguaré|Jerônimo Monteiro|João Neiva|Laranja da Terra|Linhares|Mantenópolis|Marataízes|Marechal Floriano|Marilândia|Mimoso do Sul|Montanha|Mucurici|Muniz Freire|Muqui|Nova Venécia|Pancas|Pedro Canário|Pinheiros|Piúma|Ponto Belo|Presidente Kennedy|Rio Bananal|Rio Novo do Sul|Santa Leopoldina|Santa Maria de Jetibá|Santa Teresa|São Domingos do Norte|São Gabriel da Palha|São José do Calçado|São Mateus|São Roque do Canaã|Serra|Sooretama|Vargem Alta|Venda Nova do Imigrante|Viana|Vila Pavão|Vila Valério|Vila Velha|Vitória".split("|");
-const $=id=>document.getElementById(id);
-for(const c of cities) $('city').add(new Option(c,c));
-const demo=[{city:'Vitória',specialty:'Fonoaudiologia',count:24},{city:'Barra de São Francisco',specialty:'Fonoaudiologia',count:8},{city:'Serra',specialty:'Psicologia',count:12},{city:'Vila Velha',specialty:'Pedagogia',count:9},{city:'Colatina',specialty:'Fisioterapia',count:6}].map(x=>({...x,uf:'ES'}));
-let live=null; let generation=0;
-function render(){const city=$('city').value,sp=$('specialty').value;const q=encodeURIComponent((city?city+', ':'')+'Espírito Santo, Brasil');$('map').src=mapUrl(city,$('layer').value);$('external').href='https://www.google.com/maps/search/?api=1&query='+q;const stats=indicators(live??demo,{city,specialty:sp});const rows=stats.groups;$('metrics').textContent='Profissionais nos grupos exibidos: '+stats.professionals+'\nMunicípios com grupos exibíveis no estado: '+stats.coveredMunicipalities+' de 78\nCobertura dos grupos exibíveis: '+stats.coverage.toFixed(1)+'%\nMunicípios sem grupo exibível: '+stats.remainingMunicipalities;$('rows').replaceChildren();for(const x of rows){const tr=$('rows').insertRow();tr.insertCell().textContent=x.city;tr.insertCell().textContent=x.count;}}
-for(const id of ['city','specialty','layer']) $(id).addEventListener('change',render);render();
-$('login').addEventListener('click',async()=>{const g=++generation;live=null;render();$('status').textContent='Autenticando';try{const token=await login($('email').value,$('password').value);const data=await counts(token);if(g!==generation)return;live=data;$('status').textContent='Dados reais autorizados';render();}catch{if(g===generation)$('status').textContent='Acesso negado ou indisponível — modo demonstrativo';}finally{$('password').value='';}});
-$('logout').addEventListener('click',()=>{generation++;live=null;$('password').value='';$('email').value='';$('status').textContent='Modo demonstrativo';render();});
+const key='AIzaSyBW0pDxMeVCvWdZaSpMGwynwgA2TAoP0ug', $=id=>document.getElementById(id);
+for(const city of cities)$('city').add(new Option(city,city));
+let data=null,generation=0;
+function render(){
+ const city=$('city').value, specialty=$('specialty').value||'Todas',query=encodeURIComponent((city?city+', ':'')+'Espírito Santo, Brasil');
+ $('map').src=mapUrl(city,$('layer').value);$('external').href='https://www.google.com/maps/search/?api=1&query='+query;
+ $('rows').replaceChildren();
+ if(!data){$('metrics').textContent='Indicadores indisponíveis sem autenticação.';return}
+ const stats=indicators(data.rows,{city,specialty});
+ $('metrics').textContent='Registros nos grupos exibidos: '+stats.professionals+' • Municípios com contagem exibida: '+stats.coveredMunicipalities+' de 78.';
+ for(const row of stats.groups){const tr=document.createElement('tr');for(const value of [row.city,row.count]){const td=document.createElement('td');td.textContent=String(value);tr.append(td)}$('rows').append(tr)}
+ if(!stats.groups.length)$('metrics').textContent='Nenhum grupo com o mínimo de cinco profissionais neste filtro. Não significa ausência de profissionais.';
+}
+for(const id of ['city','specialty','layer'])$(id).addEventListener('change',render);
+render();
+$('login').onclick=async()=>{
+ const seq=++generation;data=null;render();$('login').disabled=true;$('status').textContent='Autenticando…';
+ try{
+  const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+key,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({email:$('email').value.trim(),password:$('password').value,returnSecureToken:true})});
+  $('password').value='';const auth=await response.json();if(!response.ok)throw Error('Credenciais inválidas');
+  const token=(await authenticate(key,auth)).idToken;
+  const r=await fetch('/api/professional-enrollment',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'regional_counts'}),cache:'no-store'});
+  if(!r.ok)throw Error('Acesso administrativo com segundo fator obrigatório');
+  const value=await r.json();if(seq!==generation)return;data=value;
+  $('specialty').replaceChildren(new Option('Todas',''));for(const x of data.specialties)$('specialty').add(new Option(x,x));
+  $('status').textContent='Dados reais autorizados.';render();
+ }catch(err){if(seq===generation){data=null;render();$('status').textContent=err.message}}finally{if(seq===generation)$('login').disabled=false;}
+};
+$('logout').onclick=()=>{generation++;data=null;$('password').value='';$('email').value='';$('login').disabled=false;$('specialty').replaceChildren(new Option('Todas',''));$('status').textContent='Sessão encerrada.';render();};
+window.addEventListener('pageshow',ev=>{if(ev.persisted)$('logout').click()});

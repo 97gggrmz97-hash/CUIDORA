@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compatible,currentGrant} from './patient-records.mjs';
+import {sameWorkspace} from './clinical-storage.mjs';
+const snap=data=>({exists:!!data,data:()=>data});
+const profile=(uid,clinic='clinic-a',extra={})=>snap({uid,status:'approved',environment:'production',clinic:{id:clinic,role:'professional'},...extra});
+const workspace=(uid,extra={})=>snap({ownerUid:uid,environment:'production',clinicalEnabled:true,grantEpoch:2,...extra});
+const grant={active:true,scope:'clinical_read_only',clinicId:'clinic-a',recipientUid:'recipient',ownerEpoch:2,recipientEpoch:2,expiresAt:'2027-01-01T00:00:00Z'};
+const check=(g=grant,a=profile('recipient'),w=workspace('recipient'),o=profile('owner'),ow=workspace('owner'))=>currentGrant(snap(g), 'recipient',a,w,o,ow,'owner','2026-12-26T00:00:00Z');
+test('workspace requires both owner and clinic',()=>{const p={ownerUid:'owner',clinicId:'clinic-a'};assert.equal(sameWorkspace(p,profile('owner').data(),'owner'),true);assert.equal(sameWorkspace(p,profile('owner','clinic-b').data(),'owner'),false);assert.equal(sameWorkspace(p,profile('recipient').data(),'recipient'),false);});
+test('production rejects sandbox and disabled workspaces',()=>{assert.equal(compatible(profile('owner'),workspace('owner',{environment:'sandbox'}),'owner'),false);assert.equal(compatible(profile('owner'),workspace('owner',{clinicalEnabled:false}),'owner'),false);});
+test('only active same-clinic read-only grants accepted',()=>{assert.equal(check(),true);assert.equal(check(grant,profile('recipient','clinic-b')),false);assert.equal(check({...grant,active:false}),false);assert.equal(check({...grant,scope:'clinical_write'}),false);assert.equal(check({...grant,recipientUid:'other'}),false);assert.equal(check({...grant,expiresAt:'2026-12-25T00:00:00Z'}),false);assert.equal(check(grant,profile('recipient'),workspace('recipient',{grantEpoch:3})),false);assert.equal(check(grant,profile('recipient'),workspace('recipient'),profile('owner','clinic-b')),false);assert.equal(check(grant,profile('recipient','clinic-a',{status:'suspended'})),false);});
